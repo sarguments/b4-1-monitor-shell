@@ -136,8 +136,39 @@ esac
 # 경로와 인자를 허용하되 백업 파일이나 비슷한 이름은 제외한다.
 pattern="(^|[[:space:]/])${process//./[.]}([[:space:]]|$)"
 pids=$(pgrep -f -- "$pattern") || fail "Cannot find process: $process"
-pid=${pids%%$'\n'*}
-[[ $pid =~ ^[1-9][0-9]*$ ]] || fail "Invalid PID for $process"
+# pgrep finds candidates; an unrelated command may mention the name as data.
+# The supplied ELF must be argv[0]. For a .py target require the script slot
+# of Python, not a later option value and not a -c/-m invocation.
+is_agent() {
+    local arg exe index=0
+    while IFS= read -r -d '' arg; do
+        if (( index == 0 )); then
+            exe=${arg##*/}
+            [[ $exe == "$process" ]] && return 0
+            [[ $process == *.py && $exe =~ ^python([23]([.][0-9]+)?)?$ ]] || return 1
+            index=1
+            continue
+        fi
+        case $arg in
+            -u|-B|-I|-S|-E|-s|-q|-P|-O|-OO|-b|-bb) continue ;;
+            --) IFS= read -r -d '' arg || return 1 ;;
+            -*) return 1 ;;
+        esac
+        [[ ${arg##*/} == "$process" ]]
+        return
+    done < "$proc_root/$1/cmdline"
+    return 1
+}
+
+pid=
+while IFS= read -r candidate_pid; do
+    [[ $candidate_pid =~ ^[1-9][0-9]*$ ]] || continue
+    if is_agent "$candidate_pid" 2>/dev/null; then
+        pid=$candidate_pid
+        break
+    fi
+done <<< "$pids"
+[[ -n $pid ]] || fail "Cannot verify process command line: $process"
 ss -H -ltn | awk -v port="$port" '
     $1 == "LISTEN" && $4 ~ (":" port "$") { found = 1 }
     END { exit !found }' || fail "Cannot verify TCP LISTEN on port $port"
