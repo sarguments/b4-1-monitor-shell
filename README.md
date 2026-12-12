@@ -34,3 +34,11 @@ bash --version
 
 ## 준비 상태
 Docker와 Colima 설치를 확인했습니다. 리눅스 실습 환경은 아직 실행하지 않았습니다. 계정·권한·SSH·방화벽·환경변수·cron 설정과 관제 스크립트는 미션 수행 과정에서 직접 작성합니다.
+
+## 현재 구현과 검증 범위
+
+`bin/monitor.sh`는 점검을 한 번 수행하는 Bash 스크립트입니다. 운영 중 설정을 변경하지 않으며 반복 실행은 실습 환경의 cron이 담당합니다. 교육장용 실행 파일 선택, `MONITOR_PROCESS`, 검증과 구술 설명은 [실습 증거표](docs/B4-1-verification.md)를 참고하세요. 아래 테스트는 가상 리눅스 지표와 도구 응답을 사용하므로 실제 교육장 설정을 인증하지 않습니다.
+
+```sh
+python3 -B -m unittest discover -s tests -v
+```
