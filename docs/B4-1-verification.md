@@ -28,3 +28,8 @@
 제공 실행 파일 이름 그대로 쓴다면 `agent-admin`의 수동 점검과 cron 모두에 해당 `MONITOR_PROCESS` 값을 넣는다. 예: x86-64 게스트의 수동 점검은 `MONITOR_PROCESS=agent-app-linux-x86 "$AGENT_HOME/bin/monitor.sh"`. cron에는 실제 절대 스크립트 경로와 계정 환경에 맞는 PATH·로그 경로도 함께 기록한다. `MONITOR_PROCESS`는 보안상 경로가 아니라 파일명만 받는다. `agent_app.py`는 별도 Python 버전이 있는 경우의 기본값이다.
 
 ZIP의 ELF 헤더만 확인했다. 공식 부팅 5단계, 배포판·게스트 아키텍처, 부팅 후 점검 및 cron 누적은 교육장 환경에서 실제 실행하기 전까지 미확인이다.
+
+### 교육장 점검 전 확인할 도구
+Bash, procps의 `pgrep`, iproute2의 `ss`, util-linux의 `flock`, `awk`, `df`와 실제 방화벽 백엔드가 필요하다. `agent-admin`에게 기존 로그 디렉터리 쓰기 권한이 있어야 한다. 권한이 없어 방화벽 상태를 읽지 못할 때는 활성이라고 가정하지 않고 경고한다.
+
+잠금과 회전의 관리 범위는 새 로그 디렉터리의 `monitor.log` 및 `.1`~`.9`다. 구형 회전 도구가 만든 로그는 자동 삭제하지 않는다. 프로세스 실행 인자와 TCP LISTEN은 별개의 검사다. 포트를 해당 PID가 열었는지는 Linux 실습에서 별도 확인한다.
