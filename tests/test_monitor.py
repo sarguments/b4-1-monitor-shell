@@ -26,6 +26,9 @@ class Monitor(unittest.TestCase):
         self.log.mkdir()
         self.proc = self.path / "proc"
         self.proc.mkdir()
+        self.cmdline = self.proc / "4242" / "cmdline"
+        self.cmdline.parent.mkdir()
+        self.cmdline.write_bytes(b"python3\0/opt/agent/agent_app.py\0")
         (self.proc / "meminfo").write_text("MemTotal: 1000 kB\nMemAvailable: 880 kB\n")
         stub = self.path / "stub"
         stub.write_text(STUB)
@@ -53,6 +56,17 @@ class Monitor(unittest.TestCase):
     def test_missing_process_is_fatal(self):
         self.assertEqual(self.run_monitor(NO_PID="1").returncode, 1)
         self.assertFalse((self.log / "monitor.log").exists())
+
+    def test_unrelated_process_argument_is_not_agent(self):
+        self.cmdline.write_bytes(b"python3\0/tmp/unrelated.py\0--label\0agent_app.py\0")
+        self.assertEqual(self.run_monitor().returncode, 1)
+        self.assertFalse((self.log / "monitor.log").exists())
+
+    def test_classroom_binary_names_are_accepted(self):
+        for name in ("agent-app-linux-x86", "agent-app-linux-arm64"):
+            with self.subTest(name=name):
+                self.cmdline.write_bytes(f"/opt/agent/{name}\0".encode())
+                self.assertEqual(self.run_monitor(MONITOR_PROCESS=name).returncode, 0)
 
     def test_missing_listen_is_fatal(self):
         self.assertEqual(self.run_monitor(NO_PORT="1").returncode, 1)
