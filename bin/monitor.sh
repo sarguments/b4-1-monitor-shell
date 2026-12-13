@@ -1,5 +1,5 @@
 #!/bin/bash
-# 한 번 점검하고 종료한다. 반복 실행은 cron에서 담당한다.
+# 한 번 점검하고 종료한다. 반복 실행은 cron에서 담당한다
 set -u
 set -o pipefail
 export LC_ALL=C
@@ -13,9 +13,12 @@ interval=${MONITOR_SAMPLE_SECONDS:-1}
 limit=${MONITOR_ROTATE_BYTES:-10485760}
 firewall=${MONITOR_FIREWALL:-auto}
 
+# 오류를 표준 오류에 출력하고 점검을 종료 코드 1로 중단한다
 fail() { printf '[ERROR] %s\n' "$1" >&2; exit 1; }
+# 경고를 표준 오류에 출력하되 점검을 중단하지 않는다
 warn() { printf '[WARNING] %s\n' "$1" >&2; }
 
+# 사용 가능한 방화벽의 활성 상태를 확인한다. 확인 불가와 비활성은 경고만 남긴다
 check_firewall() {
     local name result state summary=''
     for name in "$@"; do
@@ -39,7 +42,7 @@ check_firewall() {
             printf 'firewall: %s active\n' "$name"
             return
         fi
-        # 서비스가 켜져 있어도 실제 방화벽 규칙을 확인한 것은 아니다.
+        # 서비스가 켜져 있어도 실제 방화벽 규칙을 확인한 것은 아니다
         if [[ $state == unavailable ]] && systemctl is-active --quiet "$name.service" 2>/dev/null; then
             state='unavailable (service active)'
         fi
@@ -48,13 +51,14 @@ check_firewall() {
     warn "firewall:$summary"
 }
 
+# 두 누적 표본의 차이로 CPU 사용률을 계산하고 임계값 초과 여부와 함께 출력한다
 cpu_usage() {
     local before after
     read -r before < "$proc_root/stat" || return 1
     sleep "$interval" || return 1
     read -r after < "$proc_root/stat" || return 1
 
-    # guest와 guest_nice는 이미 user와 nice에 포함된다. idle에는 iowait도 포함한다.
+    # guest와 guest_nice는 이미 user와 nice에 포함된다. 이 계산에서는 CPU가 디스크 입출력을 기다린 시간(iowait)도 유휴 시간에 더한다
     printf '%s\n%s\n' "$before" "$after" | awk '
         NR == 1 { fields = NF }
         $1 != "cpu" || NF < 5 || NF != fields { exit 1 }
@@ -74,6 +78,7 @@ cpu_usage() {
         }'
 }
 
+# 전체 메모리에서 사용 가능한 양을 빼 사용률과 임계값 초과 여부를 출력한다
 memory_usage() {
     awk '
         $1 == "MemTotal:" || $1 == "MemAvailable:" {
@@ -89,6 +94,7 @@ memory_usage() {
         }' "$proc_root/meminfo"
 }
 
+# 루트 파일시스템의 사용률을 정수로 출력한다
 disk_usage() {
     df -P / | awk '
         NR == 2 && NF >= 6 && $NF == "/" && $(NF-1) ~ /^[0-9]+%$/ && length($(NF-1)) <= 4 {
@@ -98,6 +104,7 @@ disk_usage() {
         END { if (!found) exit 1 }'
 }
 
+# 기록 전 크기 한도를 확인한다. 한 줄을 더하면 초과할 때 잠금 안에서 로그를 회전한다
 append_sample() {
     local log="$log_dir/monitor.log" lock="$log_dir/.monitor.lock"
     local size=0 bytes=$((${#1} + 1)) file i
@@ -106,7 +113,7 @@ append_sample() {
     exec 9>>"$lock" || fail "Cannot open lock: $lock"
     flock -x 9 || fail "Cannot acquire lock: $lock"
 
-    # 교체되는 로그가 아닌 별도 파일에 잠금을 걸고, 크기 확인부터 기록까지 보호한다.
+    # 교체되는 로그가 아닌 별도 파일에 잠금을 걸고, 크기 확인부터 기록까지 보호한다
     for file in "$log" "$log".{1..9}; do
         [[ ! -L $file && ( ! -e $file || -f $file ) ]] || fail "Invalid log: $file"
     done
@@ -133,12 +140,13 @@ case $firewall in
     *) fail 'Invalid MONITOR_FIREWALL' ;;
 esac
 
-# 경로와 인자를 허용하되 백업 파일이나 비슷한 이름은 제외한다.
+# 경로와 인자를 허용하되 백업 파일이나 비슷한 이름은 제외한다
 pattern="(^|[[:space:]/])${process//./[.]}([[:space:]]|$)"
 pids=$(pgrep -f -- "$pattern") || fail "Cannot find process: $process"
-# pgrep은 후보만 찾는다. 관련 없는 명령도 앱 이름을 데이터 인자로 받을 수 있다.
-# 제공 실행 파일은 argv[0](실행 프로그램 이름)에서 확인한다.
-# .py는 Python의 스크립트 인자만 비교한다. 옵션 값이나 -c/-m 실행은 제외한다.
+# pgrep은 후보만 찾는다. 관련 없는 명령도 앱 이름을 데이터 인자로 받을 수 있다
+# 제공 실행 파일은 argv[0](실행 프로그램 이름)에서 확인한다
+# .py는 Python의 스크립트 인자만 비교한다. 옵션 값이나 -c/-m 실행은 제외한다
+# 후보 PID의 실제 실행 인자가 지정한 앱과 일치하면 성공 상태를 반환한다
 is_agent() {
     local arg exe index=0
     while IFS= read -r -d '' arg; do
@@ -177,7 +185,7 @@ check_firewall "${backends[@]}"
 cpu_result=$(cpu_usage) || fail 'Cannot measure CPU from /proc/stat'
 mem_result=$(memory_usage) || fail 'Cannot measure MEM from /proc/meminfo'
 disk=$(disk_usage) || fail 'Cannot measure DISK from df -P /'
-# 표시값은 반올림하되 경고는 반올림 전의 값을 기준으로 한다.
+# 표시값은 반올림하되 경고는 반올림 전의 값을 기준으로 한다
 read -r cpu cpu_high <<< "$cpu_result"
 read -r mem mem_high <<< "$mem_result"
 (( cpu_high )) && warn "CPU $cpu% > 20%"
