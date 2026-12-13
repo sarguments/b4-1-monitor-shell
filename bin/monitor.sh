@@ -136,9 +136,9 @@ esac
 # 경로와 인자를 허용하되 백업 파일이나 비슷한 이름은 제외한다.
 pattern="(^|[[:space:]/])${process//./[.]}([[:space:]]|$)"
 pids=$(pgrep -f -- "$pattern") || fail "Cannot find process: $process"
-# pgrep finds candidates; an unrelated command may mention the name as data.
-# The supplied ELF must be argv[0]. For a .py target require the script slot
-# of Python, not a later option value and not a -c/-m invocation.
+# pgrep은 후보만 찾는다. 관련 없는 명령도 앱 이름을 데이터 인자로 받을 수 있다.
+# 제공 실행 파일은 argv[0](실행 프로그램 이름)에서 확인한다.
+# .py는 Python의 스크립트 인자만 비교한다. 옵션 값이나 -c/-m 실행은 제외한다.
 is_agent() {
     local arg exe index=0
     while IFS= read -r -d '' arg; do

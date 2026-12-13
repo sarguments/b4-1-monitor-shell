@@ -23,7 +23,7 @@
 
 ## 교육장 실행 파일 선택
 
-받은 `agent-app.zip`에는 Python 소스 대신 Linux 실행 파일 두 개가 있다. 교육장 **호스트 macOS가 아니라 실제 Linux 게스트의** `uname -s`, `uname -m`, `cat /etc/os-release`를 먼저 확인한다. `x86_64`면 `agent-app-linux-x86`, `aarch64`/ `arm64`면 `agent-app-linux-arm64`를 쓴다. `__MACOSX` 항목은 실행하지 않는다. 실행 파일은 과제 저장소에 추가하지 않는다.
+[코디세이 제공 ZIP](../attachments/agent-app.zip)에는 Python 소스 대신 Linux 실행 파일 두 개가 있다. 교육장 **호스트 macOS가 아니라 실제 Linux 게스트의** `uname -s`, `uname -m`, `cat /etc/os-release`를 먼저 확인한다. `x86_64`면 `agent-app-linux-x86`, `aarch64`/ `arm64`면 `agent-app-linux-arm64`를 쓴다. `__MACOSX` 항목은 실행하지 않는다. 압축을 푼 실행 파일은 저장소 밖의 실습 경로에 둔다.
 
 제공 실행 파일 이름 그대로 쓴다면 `agent-admin`의 수동 점검과 cron 모두에 해당 `MONITOR_PROCESS` 값을 넣는다. 예: x86-64 게스트의 수동 점검은 `MONITOR_PROCESS=agent-app-linux-x86 "$AGENT_HOME/bin/monitor.sh"`. cron에는 실제 절대 스크립트 경로와 계정 환경에 맞는 PATH·로그 경로도 함께 기록한다. `MONITOR_PROCESS`는 보안상 경로가 아니라 파일명만 받는다. `agent_app.py`는 별도 Python 버전이 있는 경우의 기본값이다.
 
