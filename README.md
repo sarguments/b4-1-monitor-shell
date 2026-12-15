@@ -1,17 +1,49 @@
 # B4-1 컴퓨터가 알아서 자기 상태를 점검하게 만들기
 
-코디세이 제공 앱의 실행 여부와 TCP 포트가 연결을 기다리는 상태인지 각각 확인하는 Bash 스크립트다. 점검을 통과하면 시스템 자원 사용량 한 줄을 기록한다. SSH(원격 터미널 접속)·방화벽·계정 설정과 cron(정해진 주기로 명령을 실행하는 스케줄러) 등록은 스크립트가 대신 변경하지 않는다.
+코디세이 제공 앱의 실행 여부와 TCP 포트가 연결을 기다리는 상태인지 각각 확인하는 Bash 스크립트다. 점검을 통과하면 시스템 자원 사용량 한 줄을 기록한다. `bin/monitor.sh`는 SSH(원격 터미널 접속)·방화벽·계정 설정과 cron(정해진 주기로 명령을 실행하는 스케줄러) 등록을 변경하지 않는다. 실습 환경의 SSH·방화벽·계정·cron 설정은 별도 프로비저닝 스크립트 `scripts/setup-lab.sh`가 담당한다.
 
 **시작점:** [`bin/monitor.sh`](bin/monitor.sh)는 Linux에서 한 번 점검하고 종료한다. 먼저 실행 환경을 확인한다.
 
-**검증 상태:** 2026-12-15 기준 fixture 테스트 8건(`python3 -B -m unittest discover -s tests -q`)을 통과했고, OrbStack 격리 실습 환경 `b4-lab`(Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16)에서 SSH(20022 포트, root 로그인 거부), UFW(활성·허용 20022/15034), 계정·그룹·ACL 접근 제어, 제공 앱 5단계 부팅·`Agent READY`·15034 리슨, `monitor.sh` 정상/실패/경고/회전, `agent-admin` cron 매분 실행까지 실측했다. 자세한 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리했다. 코디세이 플랫폼 PASS 판정은 별도다.
+**검증 상태:** 2026-12-15 기준 fixture 테스트 8건(`python3 -B -m unittest discover -s tests -q`)을 통과했고, OrbStack 격리 실습 환경 `b4-lab`(Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16)에서 SSH(20022 포트, root 로그인 거부), UFW(활성·허용 20022/15034), 계정·그룹·ACL 접근 제어, 제공 앱 5단계 부팅·`Agent READY`·15034 리슨, `monitor.sh` 정상/실패/경고/회전, `agent-admin` cron 매분 실행까지 실측했다. 같은 날 `create-b4-lab.sh` 래퍼로 새로 만든 `b4-lab-fresh` VM에서도 프로비저닝과 동일 항목을 재현했다. 자세한 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리했다. 코디세이 플랫폼 PASS 판정은 별도다.
 
 ## 주요 파일과 폴더
 
 - [`bin/monitor.sh`](bin/monitor.sh): 한 번 점검하고 로그를 남기는 실행 스크립트다.
 - [`attachments/`](attachments/): Linux에서 실행할 코디세이 제공 앱 ZIP이다.
 - [`docs/B4-1-verification.md`](docs/B4-1-verification.md): 실습 환경 설정과 확인 결과를 기록한 증거표다.
+- [`scripts/setup-lab.sh`](scripts/setup-lab.sh): Ubuntu 22.04 전용 실습 환경 프로비저닝 스크립트다.
+- [`scripts/create-b4-lab.sh`](scripts/create-b4-lab.sh): macOS+OrbStack에서 새 격리 VM을 만들어 `setup-lab.sh`를 실행하는 래퍼다.
 - [`tests/test_monitor.py`](tests/test_monitor.py): 맥에서도 실행할 수 있는 모의 점검 테스트다.
+
+## 실습 환경 재현
+
+`bin/monitor.sh`는 점검과 로그 기록만 담당한다. 실습 계정·SSH·방화벽·cron·앱 실행까지 구성하려면 전용 스크립트를 쓴다.
+
+- [`scripts/setup-lab.sh`](scripts/setup-lab.sh): Ubuntu 22.04 게스트에서 직접 실행하는 프로비저닝 스크립트다. 빠진 패키지(`openssh-server`, `ufw`, `acl`, `cron`, `unzip`, `sudo`, `util-linux`, `procps`, `iproute2`, `coreutils`)를 비대화형으로 설치하고 `agent-common`·`agent-core` 그룹과 `agent-admin`·`agent-dev`·`agent-test` 계정 및 멤버십을 맞춘다. 디렉터리 권한·ACL, `api_keys/secret.key`와 `t_secret.key`, 제공 ZIP에서 아키텍처에 맞는 x86/arm64 바이너리 추출(`__MACOSX` 제외), `bin/monitor.sh` 설치를 처리한다. 이어 SSHD 20022 포트·root 로그인 거부, UFW 기본 정책과 20022/tcp·15034/tcp 허용, 좁은 sudo 규칙, `agent-admin` crontab, 앱 백그라운드 실행과 15034 리슨 대기, monitor 점검 1회까지 수행한다. 여러 번 실행해도 기존 앱 프로세스·UFW 규칙·cron을 중복으로 만들지 않는다.
+- [`scripts/create-b4-lab.sh`](scripts/create-b4-lab.sh): macOS+OrbStack 호스트에서 격리된 Ubuntu 22.04 amd64 VM(4G, 2 CPU)을 새로 만들고 스크립트·바이너리·제공 앱 ZIP을 업로드해 `sudo -n bash /tmp/b41/scripts/setup-lab.sh`를 실행하는 래퍼다. 기본 머신 이름은 `b4-lab-repro`이며 만든 VM을 자동으로 삭제하지 않는다.
+
+macOS+OrbStack 호스트에서는 래퍼로 재현한다. 같은 이름의 VM이 이미 있으면 실패한다.
+
+```bash
+./scripts/create-b4-lab.sh b4-lab-repro
+```
+
+Ubuntu 22.04 게스트 콘솔에서 직접 구성할 때는 저장소 루트에서 root 권한으로 실행한다.
+
+```bash
+sudo bash scripts/setup-lab.sh
+```
+
+**준비물:** 래퍼는 macOS와 OrbStack, 독립 실행은 Ubuntu 22.04와 Bash가 필요하다. 운영 장비가 아닌 전용 VM과 복구 콘솔에 접근할 수 있어야 한다.
+
+**주의 사항:**
+- SSH가 20022 포트로 재시작되고 root 원격 로그인이 막히며, UFW 기본 정책이 바뀌고 20022/tcp·15034/tcp가 허용된다.
+- `agent-admin` crontab은 통째로 실습 정의로 교체된다. 기존 항목은 남지 않는다.
+- 기존 UFW 허용 규칙은 지우거나 초기화하지 않고 그대로 두며, 추가 허용 규칙이 있으면 경고를 출력한다.
+- 앱은 `agent-admin` 소유로 백그라운드에서 시작되고 로그는 `/var/log/agent-app/agent-app.out`에 남는다.
+- 키 파일은 테스트용 기본값으로 만들거나 `B41_KEY_VALUE`로 바꿀 수 있으며, 키 값은 화면이나 로그에 출력하지 않는다.
+
+2026-12-15 OrbStack에서 `./scripts/create-b4-lab.sh b4-lab-fresh`로 새 VM을 만들어 위 절차를 재현했다. 상세 출력과 검증 결과는 [실습 안내와 증거표](docs/B4-1-verification.md)의 `b4-lab-fresh` 절에 정리했다.
 
 ## 실행 환경 확인
 
@@ -77,7 +109,7 @@ firewall: ufw active
 
 ## 검증
 
-아래 로컬 fixture 테스트 8건은 가상 Linux 지표와 도구 응답으로 스크립트 동작을 확인한다. 2026-12-15 `b4-lab`에서 남긴 SSH·방화벽·계정·앱 기동·monitor·cron 실측 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리한다.
+아래 로컬 fixture 테스트 8건은 가상 Linux 지표와 도구 응답으로 스크립트 동작을 확인한다. 2026-12-15 `b4-lab`에서 남긴 SSH·방화벽·계정·앱 기동·monitor·cron 실측 증거와 같은 날 래퍼로 새로 만든 `b4-lab-fresh` 재현 검증은 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리한다. `scripts/setup-lab.sh`와 `scripts/create-b4-lab.sh`도 이 새 VM에서 실행해 검증했다.
 
 ```sh
 python3 -B -m unittest discover -s tests -v
