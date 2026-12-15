@@ -1,6 +1,7 @@
 #!/bin/bash
 # 한 번 점검하고 종료한다. 반복 실행은 cron에서 담당한다
 set -u
+# ss가 실패해도 뒤의 awk만 성공하면 오류를 놓칠 수 있어 파이프 앞쪽의 실패도 반영한다.
 set -o pipefail
 export LC_ALL=C
 umask 027
@@ -59,6 +60,7 @@ cpu_usage() {
     read -r after < "$proc_root/stat" || return 1
 
     # guest와 guest_nice는 이미 user와 nice에 포함된다. 이 계산에서는 CPU가 디스크 입출력을 기다린 시간(iowait)도 유휴 시간에 더한다
+    # awk의 NR은 입력 줄 번호다. 첫 줄과 둘째 줄의 누적값을 따로 모아 두 표본 사이의 사용률을 구한다.
     printf '%s\n%s\n' "$before" "$after" | awk '
         NR == 1 { fields = NF }
         $1 != "cpu" || NF < 5 || NF != fields { exit 1 }
@@ -110,6 +112,7 @@ append_sample() {
     local size=0 bytes=$((${#1} + 1)) file i
     (( bytes <= limit )) || fail 'Sample exceeds MONITOR_ROTATE_BYTES'
     [[ ! -L $lock && ( ! -e $lock || -f $lock ) ]] || fail "Invalid lock: $lock"
+    # 파일 번호 9로 잠금 파일을 열어 둔다. flock -x는 앞선 실행이 잠금을 놓을 때까지 기다린다.
     exec 9>>"$lock" || fail "Cannot open lock: $lock"
     flock -x 9 || fail "Cannot acquire lock: $lock"
 
@@ -149,6 +152,7 @@ pids=$(pgrep -f -- "$pattern") || fail "Cannot find process: $process"
 # 후보 PID의 실제 실행 인자가 지정한 앱과 일치하면 성공 상태를 반환한다
 is_agent() {
     local arg exe index=0
+    # /proc의 cmdline은 인자를 널 문자로 구분한다. -d ''로 읽으면 경로 속 공백이 보존된다.
     while IFS= read -r -d '' arg; do
         if (( index == 0 )); then
             exe=${arg##*/}
@@ -177,9 +181,11 @@ while IFS= read -r candidate_pid; do
     fi
 done <<< "$pids"
 [[ -n $pid ]] || fail "Cannot verify process command line: $process"
+printf "Checking process '%s'... [OK] (PID: %s)\n" "$process" "$pid"
 ss -H -ltn | awk -v port="$port" '
     $1 == "LISTEN" && $4 ~ (":" port "$") { found = 1 }
     END { exit !found }' || fail "Cannot verify TCP LISTEN on port $port"
+printf 'Checking port %s... [OK]\n' "$port"
 
 check_firewall "${backends[@]}"
 cpu_result=$(cpu_usage) || fail 'Cannot measure CPU from /proc/stat'
