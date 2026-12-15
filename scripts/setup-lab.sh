@@ -1,0 +1,379 @@
+#!/bin/bash
+# B4-1 전용 Ubuntu 22.04 실습 환경을 root로 구성한다.
+# 이 스크립트는 전용 실습 VM을 전제로 하며 기존 SSH/방화벽 설정 일부를 변경한다.
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export LC_ALL=C
+
+fail() {
+    printf '[ERROR] %s\n' "$*" >&2
+    exit 1
+}
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd -P)
+MONITOR_SOURCE="$REPO_ROOT/bin/monitor.sh"
+APP_ZIP="$REPO_ROOT/attachments/agent-app.zip"
+
+[[ ${EUID} -eq 0 ]] || fail '이 스크립트는 root로 실행해야 합니다'
+command -v apt-get >/dev/null 2>&1 || fail 'apt-get을 찾을 수 없습니다 (Ubuntu 22.04 전용)'
+[[ -f $MONITOR_SOURCE ]] || fail "모니터 스크립트를 찾을 수 없습니다: $MONITOR_SOURCE"
+[[ -f $APP_ZIP ]] || fail "앱 ZIP을 찾을 수 없습니다: $APP_ZIP"
+
+ADMIN_USER=agent-admin
+DEV_USER=agent-dev
+TEST_USER=agent-test
+COMMON_GROUP=agent-common
+CORE_GROUP=agent-core
+ADMIN_HOME=/home/agent-admin
+AGENT_HOME="$ADMIN_HOME/agent-app"
+AGENT_UPLOAD_DIR="$AGENT_HOME/upload_files"
+AGENT_KEY_DIR="$AGENT_HOME/api_keys"
+AGENT_BIN_DIR="$AGENT_HOME/bin"
+AGENT_LOG_DIR=/var/log/agent-app
+AGENT_PORT=15034
+SSH_PORT=20022
+CRON_LOG="$AGENT_LOG_DIR/cron-monitor.out"
+APP_LOG="$AGENT_LOG_DIR/agent-app.out"
+
+DEFAULT_KEY_VALUE='agent_api_key_test'
+KEY_VALUE=${B41_KEY_VALUE:-$DEFAULT_KEY_VALUE}
+if [[ -z $KEY_VALUE || $KEY_VALUE == *$'\n'* || $KEY_VALUE == *$'\r'* ]]; then
+    fail 'B41_KEY_VALUE must be a single non-empty line'
+fi
+
+case $(uname -m) in
+    x86_64|amd64) APP_MEMBER=agent-app-linux-x86 ;;
+    aarch64|arm64) APP_MEMBER=agent-app-linux-arm64 ;;
+    *) fail "지원하지 않는 아키텍처입니다: $(uname -m)" ;;
+esac
+MONITOR_PROCESS="$APP_MEMBER"
+
+declare -a TMP_FILES=()
+cleanup_tmp() {
+    local tmp
+    if (( ${#TMP_FILES[@]} > 0 )); then
+        for tmp in "${TMP_FILES[@]}"; do
+            rm -f -- "$tmp" 2>/dev/null || true
+        done
+    fi
+}
+trap cleanup_tmp EXIT
+
+# 패키지와 명령이 모두 준비된 경우에는 apt를 실행하지 않는다.
+declare -a missing_packages=()
+check_package() {
+    local pkg=$1 cmd=$2 status=''
+    status=$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)
+    if [[ $status != 'install ok installed' ]] || ! command -v "$cmd" >/dev/null 2>&1; then
+        missing_packages+=("$pkg")
+    fi
+}
+check_package openssh-server sshd
+check_package ufw ufw
+check_package acl setfacl
+check_package cron crontab
+check_package unzip unzip
+check_package sudo sudo
+check_package util-linux flock
+check_package procps pgrep
+check_package iproute2 ss
+check_package coreutils df
+
+if (( ${#missing_packages[@]} > 0 )); then
+    printf '[INFO] Installing missing packages: %s\n' "${missing_packages[*]}"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        -o Dpkg::Options::="--force-confdef" \
+        -o Dpkg::Options::="--force-confold" \
+        "${missing_packages[@]}"
+fi
+
+command -v systemctl >/dev/null 2>&1 || fail 'systemctl을 찾을 수 없습니다'
+command -v sshd >/dev/null 2>&1 || fail 'sshd를 찾을 수 없습니다'
+command -v visudo >/dev/null 2>&1 || fail 'visudo를 찾을 수 없습니다'
+command -v gpasswd >/dev/null 2>&1 || fail 'gpasswd를 찾을 수 없습니다'
+command -v setsid >/dev/null 2>&1 || fail 'setsid를 찾을 수 없습니다'
+
+ensure_group() {
+    getent group "$1" >/dev/null 2>&1 || groupadd "$1"
+}
+
+ensure_user() {
+    local user=$1
+    ensure_group "$user"
+    if ! id -u "$user" >/dev/null 2>&1; then
+        useradd --create-home --gid "$user" --shell /bin/bash "$user"
+    fi
+}
+
+ensure_member() {
+    local user=$1 group=$2
+    if ! id -nG "$user" | tr ' ' '\n' | grep -Fxq -- "$group"; then
+        usermod -aG "$group" "$user"
+    fi
+}
+
+remove_member() {
+    local user=$1 group=$2
+    if id -nG "$user" | tr ' ' '\n' | grep -Fxq -- "$group"; then
+        gpasswd -d "$user" "$group" >/dev/null
+    fi
+}
+
+# 계정과 그룹: 비밀번호는 설정하지 않는다.
+ensure_group "$COMMON_GROUP"
+ensure_group "$CORE_GROUP"
+ensure_user "$ADMIN_USER"
+ensure_user "$DEV_USER"
+ensure_user "$TEST_USER"
+ensure_member "$ADMIN_USER" "$COMMON_GROUP"
+ensure_member "$ADMIN_USER" "$CORE_GROUP"
+ensure_member "$DEV_USER" "$COMMON_GROUP"
+ensure_member "$DEV_USER" "$CORE_GROUP"
+ensure_member "$TEST_USER" "$COMMON_GROUP"
+remove_member "$TEST_USER" "$CORE_GROUP"
+
+# 홈 디렉터리와 ACL: agent-common은 통과만 가능하고 목록은 볼 수 없다.
+mkdir -p "$ADMIN_HOME"
+chown "$ADMIN_USER:$ADMIN_USER" "$ADMIN_HOME"
+chmod 0750 "$ADMIN_HOME"
+setfacl -m "g:${COMMON_GROUP}:--x,m::r-x" "$ADMIN_HOME"
+
+mkdir -p "$AGENT_HOME" "$AGENT_UPLOAD_DIR" "$AGENT_KEY_DIR" "$AGENT_BIN_DIR" "$AGENT_LOG_DIR"
+chown "$ADMIN_USER:$COMMON_GROUP" "$AGENT_HOME"
+chmod 0750 "$AGENT_HOME"
+chown "$ADMIN_USER:$COMMON_GROUP" "$AGENT_UPLOAD_DIR"
+chmod 2770 "$AGENT_UPLOAD_DIR"
+chown "$ADMIN_USER:$CORE_GROUP" "$AGENT_KEY_DIR"
+chmod 2770 "$AGENT_KEY_DIR"
+chown "$DEV_USER:$CORE_GROUP" "$AGENT_BIN_DIR"
+chmod 0750 "$AGENT_BIN_DIR"
+chown "$ADMIN_USER:$CORE_GROUP" "$AGENT_LOG_DIR"
+chmod 2770 "$AGENT_LOG_DIR"
+
+# 키 파일은 내용을 출력하지 않고 같은 한 줄 값을 원자적으로 설치한다.
+write_key_file() {
+    local dest=$1 tmp
+    tmp=$(mktemp "$AGENT_KEY_DIR/.key.XXXXXX")
+    TMP_FILES+=("$tmp")
+    printf '%s\n' "$KEY_VALUE" > "$tmp"
+    chown "$ADMIN_USER:$CORE_GROUP" "$tmp"
+    chmod 0660 "$tmp"
+    mv -f -- "$tmp" "$dest"
+}
+write_key_file "$AGENT_KEY_DIR/secret.key"
+write_key_file "$AGENT_KEY_DIR/t_secret.key"
+
+# ZIP에서 현재 아키텍처의 실행 파일만 추출한다. __MACOSX 항목은 읽지 않는다.
+if ! unzip -Z1 "$APP_ZIP" | grep -Fxq -- "$APP_MEMBER"; then
+    fail "ZIP에 $APP_MEMBER 항목이 없습니다: $APP_ZIP"
+fi
+tmp=$(mktemp "$AGENT_BIN_DIR/.agent-app.XXXXXX")
+TMP_FILES+=("$tmp")
+if ! unzip -p "$APP_ZIP" "$APP_MEMBER" > "$tmp"; then
+    fail "ZIP에서 $APP_MEMBER 추출에 실패했습니다"
+fi
+[[ -s $tmp ]] || fail "추출한 실행 파일이 비어 있습니다: $APP_MEMBER"
+chown "$ADMIN_USER:$CORE_GROUP" "$tmp"
+chmod 0750 "$tmp"
+mv -f -- "$tmp" "$AGENT_BIN_DIR/$APP_MEMBER"
+
+tmp=$(mktemp "$AGENT_BIN_DIR/.monitor.XXXXXX")
+TMP_FILES+=("$tmp")
+cp -- "$MONITOR_SOURCE" "$tmp"
+chown "$DEV_USER:$CORE_GROUP" "$tmp"
+chmod 0750 "$tmp"
+mv -f -- "$tmp" "$AGENT_BIN_DIR/monitor.sh"
+
+# SSH: 전용 실습 포트와 root 원격 로그인 금지.
+install -d -m 0755 -o root -g root /etc/ssh/sshd_config.d
+printf 'Port %s\nPermitRootLogin no\n' "$SSH_PORT" > /etc/ssh/sshd_config.d/10-b4-lab.conf
+chown root:root /etc/ssh/sshd_config.d/10-b4-lab.conf
+chmod 0644 /etc/ssh/sshd_config.d/10-b4-lab.conf
+mkdir -p /run/sshd
+chmod 0755 /run/sshd
+sshd -t || fail 'sshd -t 검증에 실패했습니다'
+effective_sshd=$(sshd -T) || fail 'sshd -T 실행에 실패했습니다'
+effective_ports=$(awk '$1 == "port" { printf "%s ", $2 }' <<< "$effective_sshd")
+[[ $effective_ports == "$SSH_PORT " ]] || fail "sshd 유효 포트가 ${SSH_PORT} 하나가 아닙니다: ${effective_ports:-없음}"
+effective_root_login=$(awk '$1 == "permitrootlogin" { print $2; exit }' <<< "$effective_sshd")
+[[ $effective_root_login == no ]] || fail "sshd PermitRootLogin이 no가 아닙니다: ${effective_root_login:-없음}"
+systemctl enable ssh.service >/dev/null 2>&1 || fail 'ssh 서비스 enable 실패'
+systemctl restart ssh.service || fail 'ssh 서비스 restart 실패'
+systemctl is-enabled --quiet ssh.service || fail 'ssh 서비스가 enabled 상태가 아닙니다'
+systemctl is-active --quiet ssh.service || fail 'ssh 서비스가 active 상태가 아닙니다'
+
+port_is_listening() {
+    local port=$1
+    ss -H -ltn | awk -v port="$port" '
+        $1 == "LISTEN" && $4 ~ (":" port "$") { found = 1 }
+        END { exit !found }'
+}
+
+wait_port() {
+    local port=$1
+    local timeout_seconds=$2
+    local deadline=$((SECONDS + timeout_seconds))
+    while (( SECONDS < deadline )); do
+        if port_is_listening "$port"; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
+wait_port "$SSH_PORT" 10 || fail "sshd가 ${SSH_PORT}/tcp 포트에서 대기하지 않습니다"
+
+# UFW: 전용 실습 기본 정책과 허용 포트만 추가한다. 기존 규칙은 삭제하지 않는다.
+ufw default deny incoming >/dev/null
+ufw default allow outgoing >/dev/null
+ufw default deny routed >/dev/null
+ufw allow "$SSH_PORT/tcp" >/dev/null
+ufw allow "$AGENT_PORT/tcp" >/dev/null
+ufw --force enable >/dev/null
+ufw_status=$(ufw status verbose) || fail 'ufw status verbose 실행에 실패했습니다'
+grep -q '^Status: active$' <<< "$ufw_status" || fail 'UFW가 active 상태가 아닙니다'
+grep -Fq 'Default: deny (incoming), allow (outgoing), deny (routed)' <<< "$ufw_status" \
+    || fail 'UFW 기본 정책이 실습 기준과 다릅니다'
+grep -Eq "^${SSH_PORT}/tcp[[:space:]]" <<< "$ufw_status" || fail "UFW에 ${SSH_PORT}/tcp 허용 규칙이 없습니다"
+grep -Eq "^${AGENT_PORT}/tcp[[:space:]]" <<< "$ufw_status" || fail "UFW에 ${AGENT_PORT}/tcp 허용 규칙이 없습니다"
+extras=$(awk '
+    /^--[[:space:]]/ { in_rules = 1; next }
+    in_rules && /ALLOW/ && $1 !~ /^(20022\/tcp|15034\/tcp)$/ { print }
+' <<< "$ufw_status" || true)
+if [[ -n $extras ]]; then
+    printf '[WARN] UFW에 실습 범위 밖 허용 규칙이 있습니다. 기존 규칙은 삭제하지 않았습니다:\n%s\n' "$extras" >&2
+fi
+
+# sudoers: agent-admin에게 ufw status 한 명령만 비밀번호 없이 허용한다.
+install -d -m 0750 -o root -g root /etc/sudoers.d
+UFW_BIN=$(command -v ufw)
+[[ $UFW_BIN == /* ]] || fail 'ufw 절대 경로를 확인하지 못했습니다'
+tmp=$(mktemp /etc/sudoers.d/.agent-monitor.XXXXXX)
+TMP_FILES+=("$tmp")
+printf '%s ALL=(root) NOPASSWD: %s status\n' "$ADMIN_USER" "$UFW_BIN" > "$tmp"
+chown root:root "$tmp"
+chmod 0440 "$tmp"
+visudo -cf "$tmp" >/dev/null || fail 'agent-monitor sudoers 검증에 실패했습니다'
+mv -f -- "$tmp" /etc/sudoers.d/agent-monitor
+chown root:root /etc/sudoers.d/agent-monitor
+chmod 0440 /etc/sudoers.d/agent-monitor
+
+SUDO_BIN=$(command -v sudo)
+ID_BIN=$(command -v id)
+sudo -u "$ADMIN_USER" -H "$SUDO_BIN" -n "$UFW_BIN" status >/dev/null 2>&1 \
+    || fail "agent-admin의 허용된 sudo 명령이 실패했습니다: $UFW_BIN status"
+if sudo -u "$ADMIN_USER" -H "$SUDO_BIN" -n "$ID_BIN" >/dev/null 2>&1; then
+    fail 'agent-admin에게 허용 범위 밖 sudo 권한이 있습니다'
+fi
+
+# cron: agent-admin의 crontab은 이 실습 정의로 교체한다(중복/수동 항목 방지).
+cron_file=$(mktemp /tmp/b41-crontab.XXXXXX)
+TMP_FILES+=("$cron_file")
+cat > "$cron_file" <<EOF
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+AGENT_HOME=$AGENT_HOME
+AGENT_PORT=$AGENT_PORT
+AGENT_LOG_DIR=$AGENT_LOG_DIR
+MONITOR_PROCESS=$MONITOR_PROCESS
+* * * * * $AGENT_HOME/bin/monitor.sh >> $CRON_LOG 2>&1
+EOF
+chown "$ADMIN_USER:$ADMIN_USER" "$cron_file"
+chmod 0600 "$cron_file"
+crontab -u "$ADMIN_USER" "$cron_file"
+cmp -s <(crontab -l -u "$ADMIN_USER") "$cron_file" || fail 'agent-admin crontab 설치 확인에 실패했습니다'
+
+systemctl enable cron.service >/dev/null 2>&1 || fail 'cron 서비스 enable 실패'
+if ! systemctl is-active --quiet cron.service; then
+    systemctl start cron.service || fail 'cron 서비스 start 실패'
+fi
+systemctl is-enabled --quiet cron.service || fail 'cron 서비스가 enabled 상태가 아닙니다'
+systemctl is-active --quiet cron.service || fail 'cron 서비스가 active 상태가 아닙니다'
+
+touch "$CRON_LOG" "$APP_LOG"
+chown "$ADMIN_USER:$CORE_GROUP" "$CRON_LOG" "$APP_LOG"
+chmod 0660 "$CRON_LOG" "$APP_LOG"
+
+app_is_running() {
+    local pid arg
+    local -a pids=()
+    mapfile -t pids < <(pgrep -u "$ADMIN_USER" -f -- "$APP_MEMBER" 2>/dev/null || true)
+    (( ${#pids[@]} > 0 )) || return 1
+    for pid in "${pids[@]}"; do
+        [[ $pid =~ ^[0-9]+$ ]] || continue
+        [[ -r /proc/$pid/cmdline ]] || continue
+        arg=''
+        if IFS= read -r -d '' arg < "/proc/$pid/cmdline"; then
+            [[ ${arg##*/} == "$APP_MEMBER" ]] && return 0
+        fi
+    done
+    return 1
+}
+
+wait_app_ready() {
+    local timeout_seconds=$1
+    local deadline=$((SECONDS + timeout_seconds))
+    while (( SECONDS < deadline )); do
+        if app_is_running && port_is_listening "$AGENT_PORT"; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
+# 앱: 이미 실행 중이면 유지하고, 아니면 agent-admin으로 분리 실행한다.
+if app_is_running; then
+    printf '[INFO] Existing %s process kept running\n' "$APP_MEMBER"
+else
+    printf '[INFO] Starting %s as %s\n' "$APP_MEMBER" "$ADMIN_USER"
+    sudo -u "$ADMIN_USER" -H env \
+        AGENT_HOME="$AGENT_HOME" \
+        AGENT_PORT="$AGENT_PORT" \
+        AGENT_UPLOAD_DIR="$AGENT_UPLOAD_DIR" \
+        AGENT_KEY_PATH="$AGENT_KEY_DIR" \
+        AGENT_LOG_DIR="$AGENT_LOG_DIR" \
+        setsid -f "$AGENT_BIN_DIR/$APP_MEMBER" >> "$APP_LOG" 2>&1 < /dev/null \
+        || fail 'agent-app 시작 명령에 실패했습니다'
+fi
+
+if ! wait_app_ready 15; then
+    printf '[ERROR] agent-app이 15초 안에 %s/tcp에서 준비되지 않았습니다\n' "$AGENT_PORT" >&2
+    if [[ -f $APP_LOG ]]; then
+        tail -n 30 -- "$APP_LOG" >&2 || true
+    fi
+    exit 1
+fi
+
+# 한 번 점검을 실행해 비root sudoers, 방화벽, 앱, 포트가 함께 동작하는지 확인한다.
+if monitor_output=$(sudo -u "$ADMIN_USER" -H env \
+    AGENT_HOME="$AGENT_HOME" \
+    AGENT_PORT="$AGENT_PORT" \
+    AGENT_LOG_DIR="$AGENT_LOG_DIR" \
+    MONITOR_PROCESS="$MONITOR_PROCESS" \
+    "$AGENT_BIN_DIR/monitor.sh" 2>&1); then
+    :
+else
+    rc=$?
+    printf '%s\n' "$monitor_output" >&2
+    fail "monitor.sh 실행이 실패했습니다 (exit $rc)"
+fi
+if ! grep -Fxq 'firewall: ufw active' <<< "$monitor_output"; then
+    printf '%s\n' "$monitor_output" >&2
+    fail 'monitor.sh에서 firewall: ufw active를 확인하지 못했습니다'
+fi
+
+printf '\n[OK] B4-1 lab environment is ready\n'
+printf '  - accounts: %s, %s in %s; %s, %s in %s; %s in %s only\n' \
+    "$ADMIN_USER" "$DEV_USER" "$CORE_GROUP" "$ADMIN_USER" "$DEV_USER" "$COMMON_GROUP" "$TEST_USER" "$COMMON_GROUP"
+printf '  - agent home: %s\n' "$AGENT_HOME"
+printf '  - app binary: %s (%s, port %s)\n' "$AGENT_BIN_DIR/$APP_MEMBER" "$APP_MEMBER" "$AGENT_PORT"
+printf '  - ssh: port %s, PermitRootLogin no\n' "$SSH_PORT"
+printf '  - ufw: active, allowed %s/tcp and %s/tcp\n' "$SSH_PORT" "$AGENT_PORT"
+printf '  - sudoers: /etc/sudoers.d/agent-monitor -> %s status\n' "$UFW_BIN"
+printf '  - cron: %s, every minute\n' "$ADMIN_USER"
+printf '  - monitor: exit 0, firewall: ufw active\n'
