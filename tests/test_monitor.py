@@ -92,3 +92,9 @@ class Monitor(unittest.TestCase):
         self.assertEqual(len(list(self.log.glob("monitor.log*"))), 10)
         self.assertEqual((self.log / "monitor.log.1").read_text(), "x" * 120)
         self.assertEqual((self.log / "monitor.log.9").read_text(), "old 8\n")
+
+    def test_new_log_and_lock_are_group_writable(self):
+        self.assertEqual(self.run_monitor().returncode, 0)
+        for name in ("monitor.log", ".monitor.lock"):
+            with self.subTest(name=name):
+                self.assertEqual((self.log / name).stat().st_mode & 0o777, 0o660)

@@ -4,7 +4,8 @@ set -u
 # ss가 실패해도 뒤의 awk만 성공하면 오류를 놓칠 수 있어 파이프 앞쪽의 실패도 반영한다.
 set -o pipefail
 export LC_ALL=C
-umask 027
+# 새로 만드는 로그·잠금 파일을 0660으로 둔다. agent-admin(cron)과 agent-dev(수동)가 같은 agent-core 그룹으로 함께 쓴다
+umask 007
 
 port=${AGENT_PORT:-15034}
 process=${MONITOR_PROCESS:-agent_app.py}

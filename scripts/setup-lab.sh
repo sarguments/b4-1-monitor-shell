@@ -248,13 +248,14 @@ if [[ -n $extras ]]; then
     printf '[WARN] UFW에 실습 범위 밖 허용 규칙이 있습니다. 기존 규칙은 삭제하지 않았습니다:\n%s\n' "$extras" >&2
 fi
 
-# sudoers: agent-admin에게 ufw status 한 명령만 비밀번호 없이 허용한다.
+# sudoers: monitor.sh를 실행할 수 있는 agent-core 그룹(agent-admin·agent-dev)에게
+# ufw status 한 명령만 비밀번호 없이 허용한다.
 install -d -m 0750 -o root -g root /etc/sudoers.d
 UFW_BIN=$(command -v ufw)
 [[ $UFW_BIN == /* ]] || fail 'ufw 절대 경로를 확인하지 못했습니다'
 tmp=$(mktemp /etc/sudoers.d/.agent-monitor.XXXXXX)
 TMP_FILES+=("$tmp")
-printf '%s ALL=(root) NOPASSWD: %s status\n' "$ADMIN_USER" "$UFW_BIN" > "$tmp"
+printf '%%%s ALL=(root) NOPASSWD: %s status\n' "$CORE_GROUP" "$UFW_BIN" > "$tmp"
 chown root:root "$tmp"
 chmod 0440 "$tmp"
 visudo -cf "$tmp" >/dev/null || fail 'agent-monitor sudoers 검증에 실패했습니다'
@@ -264,10 +265,15 @@ chmod 0440 /etc/sudoers.d/agent-monitor
 
 SUDO_BIN=$(command -v sudo)
 ID_BIN=$(command -v id)
-sudo -u "$ADMIN_USER" -H "$SUDO_BIN" -n "$UFW_BIN" status >/dev/null 2>&1 \
-    || fail "agent-admin의 허용된 sudo 명령이 실패했습니다: $UFW_BIN status"
-if sudo -u "$ADMIN_USER" -H "$SUDO_BIN" -n "$ID_BIN" >/dev/null 2>&1; then
-    fail 'agent-admin에게 허용 범위 밖 sudo 권한이 있습니다'
+for user in "$ADMIN_USER" "$DEV_USER"; do
+    sudo -u "$user" -H "$SUDO_BIN" -n "$UFW_BIN" status >/dev/null 2>&1 \
+        || fail "$user의 허용된 sudo 명령이 실패했습니다: $UFW_BIN status"
+    if sudo -u "$user" -H "$SUDO_BIN" -n "$ID_BIN" >/dev/null 2>&1; then
+        fail "$user에게 허용 범위 밖 sudo 권한이 있습니다"
+    fi
+done
+if sudo -u "$TEST_USER" -H "$SUDO_BIN" -n "$UFW_BIN" status >/dev/null 2>&1; then
+    fail "$TEST_USER에게 ufw status sudo 권한이 있습니다"
 fi
 
 # cron: agent-admin의 crontab은 이 실습 정의로 교체한다(중복/수동 항목 방지).
@@ -297,6 +303,17 @@ systemctl is-active --quiet cron.service || fail 'cron 서비스가 active 상�
 touch "$CRON_LOG" "$APP_LOG"
 chown "$ADMIN_USER:$CORE_GROUP" "$CRON_LOG" "$APP_LOG"
 chmod 0660 "$CRON_LOG" "$APP_LOG"
+
+# monitor.sh의 로그·잠금 파일: agent-core 그룹이 함께 쓸 수 있게 0660으로 맞춘다.
+# 이미 있는 파일도 같은 권한으로 맞춘다. 심볼릭 링크는 건드리지 않는다.
+for f in "$AGENT_LOG_DIR/monitor.log" "$AGENT_LOG_DIR/.monitor.lock"; do
+    [[ -e $f || -L $f ]] || install -m 0660 -o "$ADMIN_USER" -g "$CORE_GROUP" /dev/null "$f"
+done
+for f in "$AGENT_LOG_DIR/monitor.log" "$AGENT_LOG_DIR"/monitor.log.{1..9} "$AGENT_LOG_DIR/.monitor.lock"; do
+    [[ -f $f && ! -L $f ]] || continue
+    chgrp "$CORE_GROUP" "$f"
+    chmod 0660 "$f"
+done
 
 app_is_running() {
     local pid arg
