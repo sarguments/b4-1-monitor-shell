@@ -2,6 +2,10 @@
 
 아래 표는 **2026-12-15 OrbStack 격리 실습 환경 `b4-lab`(Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16)**에서 실제로 확인한 결과다. `bin/monitor.sh`는 점검과 로그 기록만 하며 SSH·방화벽·계정·cron을 설정하지 않는다. 실습 환경 프로비저닝은 `scripts/setup-lab.sh`가 담당한다. SSH/방화벽을 원격으로 바꾸기 전 기존 세션과 복구 콘솔을 확보하고, 운영 장비가 아닌 전용 실습 환경만 사용한다.
 
+OrbStack 실습 VM 목록:
+
+![OrbStack 실습 VM 목록: b4-lab, b4-lab-fresh](assets/b4-1-orbstack-machines.png)
+
 | 요구 | 확인한 내용 | 상태 |
 | --- | --- | --- |
 | SSH | `sshd -T`에서 `port 20022`, `permitrootlogin no` 확인. `sshd`가 20022를 IPv4/IPv6로 리슨. 호스트에서 `agent-admin@192.168.139.197 -p 20022` 로그인 성공(uid=1000, 그룹 `agent-admin`·`agent-common`·`agent-core`, 종료 코드 0). 같은 20022 포트로 root SSH 시도는 `Permission denied (publickey,password)`, 종료 코드 255. 호스트에서 TCP 22 연결은 타임아웃 | 실측 완료 |
