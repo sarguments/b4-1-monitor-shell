@@ -26,7 +26,7 @@ bash --version
 
 `uname -s`는 `Linux`여야 한다. [제공 앱 ZIP](attachments/agent-app.zip)에 x86·ARM64용 실행 파일이 들어 있다. [실습 안내](docs/B4-1-verification.md)에서 아키텍처에 맞는 파일과 `MONITOR_PROCESS` 값을 확인한다. 명령과 테스트 결과는 교육장 환경에서 실행한 것만 실측 증거로 기록한다.
 
-제공 바이너리는 `AGENT_KEY_PATH`로 `api_keys` **디렉터리** 경로(`/home/agent-admin/agent-app/api_keys`)를 받고 그 안의 `secret.key`를 읽는다. 실습에서도 이 설정으로 앱을 실행했으며 키 파일 내용은 기록하지 않는다.
+제공 바이너리는 `AGENT_KEY_PATH`로 `api_keys` **디렉터리** 경로(`/home/agent-admin/agent-app/api_keys`)를 받고 그 안의 `secret.key`를 읽는다. 실습에서도 이 설정으로 앱을 실행했으며 키 파일 내용은 기록하지 않는다. 반면 원래 과제 문구는 `AGENT_KEY_PATH`를 `t_secret.key` 파일 경로로 설명했다. 실습의 `api_keys` 아래에는 두 파일 `secret.key`와 `t_secret.key`가 모두 있으며, 앱이 읽는 것은 바이너리 기준인 `secret.key`다.
 
 ## 한 번 실행하면 무엇을 확인하는가?
 
