@@ -10,7 +10,7 @@
 
 - [`bin/monitor.sh`](bin/monitor.sh): 한 번 점검하고 로그를 남기는 실행 스크립트다.
 - [`attachments/`](attachments/): Linux에서 실행할 코디세이 제공 앱 ZIP이다.
-- [`docs/B4-1-verification.md`](docs/B4-1-verification.md): 실습 환경 설정과 확인 결과를 기록할 증거표다.
+- [`docs/B4-1-verification.md`](docs/B4-1-verification.md): 실습 환경 설정과 확인 결과를 기록한 증거표다.
 - [`tests/test_monitor.py`](tests/test_monitor.py): 맥에서도 실행할 수 있는 모의 점검 테스트다.
 
 ## 실행 환경 확인

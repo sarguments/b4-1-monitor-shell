@@ -12,20 +12,163 @@
 | monitor.sh | `agent-dev:agent-core` 0750으로 설치. 비root 실행은 `sudo -n ufw status`를 쓰며, `/etc/sudoers.d/agent-monitor`(root:root 0440)에 `agent-admin ALL=(root) NOPASSWD: /usr/sbin/ufw status` 한 줄만 두고 `visudo -cf` 통과. 해당 명령은 허용되고 별도 `sudo -n /usr/bin/id`는 거부됨. `agent-admin` 수동 실행 시 프로세스 OK(PID 3840), 포트 OK, `firewall: ufw active`, 표본 한 줄 추가, 종료 코드 0. 아래 실패·경고·회전 검증은 통제된 실험으로 별도 확인 | 실측 완료 |
 | cron | `agent-admin` crontab에 `SHELL=/bin/bash`, 명시적 `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, `AGENT_HOME`, `AGENT_PORT=15034`, `AGENT_LOG_DIR=/var/log/agent-app`, `MONITOR_PROCESS=agent-app-linux-x86`, `* * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/cron-monitor.out 2>&1` 등록. 로그 줄 수가 2026-12-15 21:14:02 KST에 1→2로 증가. UFW 권한 수정 후 21:24:02 KST 실행에서 프로세스 OK, 포트 OK, `firewall: ufw active`, 표본 한 줄 기록 확인 | 실측 완료 |
 
-키 파일은 내용이나 계정 자격 증명을 증거에 넣지 않는다. fixture 테스트 8건(`python3 -B -m unittest discover -s tests -q`)은 통과했지만 Linux 설정 증거와 구분한다.
+키 파일은 내용이나 계정 자격 증명을 증거에 넣지 않는다. fixture 테스트 8건(`python3 -B -m unittest discover -s tests -q`)은 통과했지만 Linux 설정 증거와 구분한다. 각 요구의 설정 파일과 명령 출력은 아래에 그대로 옮겼다.
+
+## 실제 설정과 확인 명령
+
+### SSH
+
+`/etc/ssh/sshd_config.d/10-b4-lab.conf`:
+
+```text
+Port 20022
+PermitRootLogin no
+```
+
+```text
+$ sudo sshd -T | grep -E '^(port|permitrootlogin) '
+port 20022
+permitrootlogin no
+$ sudo ss -H -ltnp | grep ':20022 '
+LISTEN 0 128 0.0.0.0:20022 0.0.0.0:* users:(("sshd",pid=3079,fd=3))
+LISTEN 0 128 [::]:20022 [::]:* users:(("sshd",pid=3079,fd=4))
+```
+
+호스트에서 `agent-admin@192.168.139.197 -p 20022` 로그인은 성공했고 `uid=1000`, 그룹 `agent-admin`, `agent-common`, `agent-core`로 확인됐다. `root@192.168.139.197 -p 20022`는 `Permission denied (publickey,password)`, 종료 코드 255로 거부됐다. 호스트에서 TCP 22 연결은 타임아웃됐다.
+
+### UFW
+
+`sudo ufw status verbose`:
+
+```text
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+20022/tcp                  ALLOW IN    Anywhere
+15034/tcp                  ALLOW IN    Anywhere
+20022/tcp (v6)             ALLOW IN    Anywhere (v6)
+15034/tcp (v6)             ALLOW IN    Anywhere (v6)
+```
+
+### 계정과 그룹
+
+각 계정의 `id`:
+
+```text
+uid=1000(agent-admin) gid=1002(agent-admin) groups=1002(agent-admin),1000(agent-common),1001(agent-core)
+uid=1001(agent-dev) gid=1003(agent-dev) groups=1003(agent-dev),1000(agent-common),1001(agent-core)
+uid=1002(agent-test) gid=1004(agent-test) groups=1004(agent-test),1000(agent-common)
+```
+
+`getent group agent-common agent-core`:
+
+```text
+agent-common:x:1000:agent-admin,agent-dev,agent-test
+agent-core:x:1001:agent-dev,agent-admin
+```
+
+### 디렉터리와 권한
+
+`ls -ld`:
+
+```text
+drwxr-x---+ 1 agent-admin agent-admin 92 Dec 15 21:17 /home/agent-admin
+drwxr-x--- 1 agent-admin agent-common 46 Dec 15 20:55 /home/agent-admin/agent-app
+drwxrws--- 1 agent-admin agent-core 44 Dec 15 21:08 /home/agent-admin/agent-app/api_keys
+drwxr-x--- 1 agent-dev agent-core 58 Dec 15 21:23 /home/agent-admin/agent-app/bin
+drwxrws--- 1 agent-admin agent-common 48 Dec 15 21:00 /home/agent-admin/agent-app/upload_files
+drwxrws--- 1 agent-admin agent-core 192 Dec 15 21:18 /var/log/agent-app
+```
+
+`sudo getfacl -cp /home/agent-admin`:
+
+```text
+user::rwx
+group::r-x
+group:agent-common:--x
+mask::r-x
+other::---
+```
+
+키 파일 목록(내용은 기록하지 않음): `secret.key`와 `t_secret.key` 모두 `-rw-rw---- 1 agent-admin agent-core`, 19바이트다. 제공 바이너리는 `secret.key`를 읽는다. 원래 과제 문구에 있던 이름은 `t_secret.key`다.
+
+### 제공 앱
+
+환경은 `AGENT_HOME=/home/agent-admin/agent-app`, `AGENT_PORT=15034`, `AGENT_UPLOAD_DIR=/home/agent-admin/agent-app/upload_files`, `AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys`, `AGENT_LOG_DIR=/var/log/agent-app`로 맞췄다. 실행 출력:
+
+```text
+>>> Starting Agent Boot Sequence...
+[1/5] Checking User Account               [OK]
+   ... Running as service user 'agent-admin' (uid=1000)
+[2/5] Verifying Environment Variables     [OK]
+[3/5] Checking Required Files             [OK]
+[4/5] Checking Port Availability          [OK]
+[5/5] Verifying Log Permission            [OK]
+All Boot Checks Passed!
+Agent READY
+```
+
+리슨 확인:
+
+```text
+LISTEN 0      1      0.0.0.0:15034 0.0.0.0:* users:(("agent-app-linux",pid=3845,fd=4))
+```
+
+### monitor.sh
+
+설치 상태는 `-rwxr-x--- 1 agent-dev agent-core 8701 Dec 15 21:23 /home/agent-admin/agent-app/bin/monitor.sh`였다. `agent-admin`으로 위 환경과 `MONITOR_PROCESS=agent-app-linux-x86`를 주고 직접 실행한 결과:
+
+```text
+Checking process 'agent-app-linux-x86'... [OK] (PID: 3840)
+Checking port 15034... [OK]
+firewall: ufw active
+[2026-12-15 21:23:20] PID:3840 CPU:1.31% MEM:3.97% DISK_USED:1%
+```
+
+종료 코드는 0이었다. 운영 `monitor.log`의 최근 기록:
+
+```text
+[2026-12-15 21:47:02] PID:3840 CPU:0.17% MEM:5.19% DISK_USED:1%
+[2026-12-15 21:48:03] PID:3840 CPU:0.17% MEM:5.10% DISK_USED:1%
+[2026-12-15 21:49:02] PID:3840 CPU:3.86% MEM:5.23% DISK_USED:1%
+[2026-12-15 21:50:02] PID:3840 CPU:2.75% MEM:5.19% DISK_USED:1%
+[2026-12-15 21:51:02] PID:3840 CPU:3.05% MEM:5.14% DISK_USED:1%
+```
+
+21:51 KST 기준 로그 줄 수는 42줄이었다.
+
+### cron
+
+`sudo crontab -l -u agent-admin`:
+
+```text
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+AGENT_HOME=/home/agent-admin/agent-app
+AGENT_PORT=15034
+AGENT_LOG_DIR=/var/log/agent-app
+MONITOR_PROCESS=agent-app-linux-x86
+* * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/cron-monitor.out 2>&1
+```
+
+최근 `cron-monitor.out`에는 프로세스 OK, 포트 OK, `firewall: ufw active`와 함께 `[2026-12-15 21:50:02] PID:3840 CPU:2.75% MEM:5.19% DISK_USED:1%` 같은 표본 줄이 찍혔다. 줄 수는 2026-12-15 21:14:02 KST에 1에서 2로 늘었다.
 
 ### 통제 실험과 실패·경고 경로
 
-아래는 실제 랩 상태를 바꾸거나 임시 로그 디렉터리·가짜 `meminfo`/`df`/`ufw` 응답을 사용한 통제 실험이다. 합성 테스트는 임시 디렉터리에서 실행하고 정리했으며, 운영 로그에는 실제 랩 표본만 남겼다.
+아래 결과는 실패·경고·회전 경로를 보려고 일부러 만든 조건에서 확인했다. 임시 로그 디렉터리와 가짜 `meminfo`/`df`/`ufw` 응답을 사용한 실험은 임시 디렉터리에서 실행하고 정리했다. 운영 로그에는 실제 랩 표본만 남겼다.
 
-- 앱 중지 상태: `[ERROR] Cannot find process: agent-app-linux-x86`, 종료 코드 1, 새 로그 없음.
-- 통제된 더미 프로세스로 프로세스 검사만 통과시키고 포트를 닫은 상태: `[ERROR] Cannot verify TCP LISTEN on port 15034`, 종료 코드 1, 새 로그 없음.
-- UFW sudo 규칙 적용 전 비root 실행: `[WARNING] firewall: ufw=unavailable firewalld=unavailable`, 종료 코드 0. 읽을 수 없거나 비활성인 상태의 경고 경로이며, sudo 규칙 적용 후 실제 활성 UFW에서는 `firewall: ufw active`, 종료 코드 0.
-- 실제 CPU 부하: `[WARNING] CPU 33.44% > 20%`, 종료 코드 0.
-- 통제된 합성 `meminfo`: `[WARNING] MEM 50.00% > 10%`, 종료 코드 0.
-- 통제된 가짜 `df`: `[WARNING] DISK 81% > 80%`, 종료 코드 0.
-- 통제된 가짜 `ufw`가 `Status: inactive`를 반환: `[WARNING] firewall: ufw=inactive`, 종료 코드 0.
-- 격리 테스트 로그 디렉터리에서 기본 10 MiB 임계값으로 `monitor.log`를 `monitor.log.1`로 회전하고 새 `monitor.log` 생성, 종료 코드 0.
+- 앱을 일부러 멈춘 상태: `[ERROR] Cannot find process: agent-app-linux-x86`, 종료 코드 1, 새 로그 없음.
+- 더미 프로세스만 띄워 프로세스 검사만 통과시키고 포트를 닫아 둔 상태: `[ERROR] Cannot verify TCP LISTEN on port 15034`, 종료 코드 1, 새 로그 없음.
+- UFW sudo 규칙을 넣기 전 비root로 실행한 상태: `[WARNING] firewall: ufw=unavailable firewalld=unavailable`, 종료 코드 0. sudo 규칙 적용 후 실제 활성 UFW에서는 `firewall: ufw active`, 종료 코드 0.
+- CPU 부하를 일부러 준 상태: `[WARNING] CPU 33.44% > 20%`, 종료 코드 0.
+- 합성 `meminfo`를 사용한 상태: `[WARNING] MEM 50.00% > 10%`, 종료 코드 0.
+- 가짜 `df`를 사용한 상태: `[WARNING] DISK 81% > 80%`, 종료 코드 0.
+- 가짜 `ufw`가 `Status: inactive`를 반환하게 한 상태: `[WARNING] firewall: ufw=inactive`, 종료 코드 0.
+- 격리 테스트 로그 디렉터리에서 기본 10 MiB 임계값을 넘긴 상태: `monitor.log`를 `monitor.log.1`로 회전하고 새 `monitor.log`를 만들었다. 종료 코드 0.
 
 ## 구술 준비
 
@@ -36,7 +179,7 @@
 
 ## 설정과 장애를 설명할 때
 
-- **SSH와 최소 권한:** SSH를 20022로 옮기는 것은 기본 포트를 향한 무작위 접속 시도를 줄이는 데 도움이 되지만 인증을 강화하지는 않는다. Root 원격 로그인을 막고 일반 계정으로 접속한 뒤 필요한 작업에만 권한을 높인다. 공용 업로드 영역과 키·로그 영역을 분리하면 공용 그룹 구성원도 키와 로그에 접근하지 못한다. 실제 접근 허용과 거부 여부는 실습 계정으로 따로 검증한다.
+- **SSH와 최소 권한:** SSH를 20022로 옮기면 기본 포트를 향한 무작위 접속 시도가 줄지만 인증이 강해지는 건 아니다. Root 원격 로그인을 막고 일반 계정으로 접속한 뒤 필요한 작업에만 권한을 높인다. 공용 업로드 영역과 키·로그 영역을 분리하면 공용 그룹 구성원도 키와 로그에 접근하지 못한다. 허용과 거부는 실습 계정으로 직접 확인했다.
 - **프로세스는 있는데 포트가 안 열릴 때:** 앱 시작 로그에서 오류가 먼저 나왔는지 보고, 앱의 설정 포트와 리슨 주소를 `ss -ltn` 결과와 비교한다. 루프백 주소에만 묶였는지, 같은 포트를 다른 프로세스가 쓰는지, 앱 초기화가 끝났는지를 구분한다. 서버 안에서 리슨이 확인된 뒤 외부 접속만 실패하면 방화벽과 접속 경로를 점검한다. 방화벽은 보통 로컬 리슨 자체가 아니라 외부 연결을 막는다.
 - **로그 추가와 보존:** `>`는 대상 파일의 기존 내용을 지우고 쓰지만, `>>`는 마지막에 이어 쓴다. 정상 기록에는 `>>`를 사용한다. 공간이 급하면 우선 별도 보존본을 확보한 뒤 보존 기간이 지난 회전본부터 정리한다. 기록 중인 파일을 직접 삭제하지 않는다. 이후 스크립트의 파일 크기 제한과 회전을 유지하고, `df -h`와 로그 개수·최근 시각을 주기적으로 확인한다.
 - **다른 서비스에 적용할 때:** 웹서버라면 실제 실행 파일명(`MONITOR_PROCESS`), 리슨 포트(`AGENT_PORT`), 별도 로그 경로(`AGENT_LOG_DIR`)를 먼저 정한다. 리슨은 응답 성공과 다르므로 HTTP 응답 검사는 별도로 설계한다. CPU·메모리·디스크 임계값은 현재 코드에 고정되어 있어 환경변수만으로 바뀌지 않는다. 서비스에 맞춰 변경한다면 정상 부하를 먼저 관찰하고 경계 조건을 다시 테스트한다. 이 항목은 확장 설계이며 현재 웹서버를 점검했다는 뜻이 아니다.
