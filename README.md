@@ -4,7 +4,7 @@
 
 **시작점:** [`bin/monitor.sh`](bin/monitor.sh)는 Linux에서 한 번 점검하고 종료한다. 먼저 실행 환경을 확인한다.
 
-**검증 상태:** 맥에서 모의 테스트 7건을 통과했다. 교육장 Linux에서 앱 기동, SSH·방화벽·권한, 실제 로그 회전과 cron은 아직 확인하지 않았다.
+**검증 상태:** 2026-12-15 기준 fixture 테스트 8건(`python3 -B -m unittest discover -s tests -q`)을 통과했고, OrbStack 격리 실습 환경 `b4-lab`(Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16)에서 SSH(20022 포트, root 로그인 거부), UFW(활성·허용 20022/15034), 계정·그룹·ACL 접근 제어, 제공 앱 5단계 부팅·`Agent READY`·15034 리슨, `monitor.sh` 정상/실패/경고/회전, `agent-admin` cron 매분 실행까지 실측했다. 자세한 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리했다. 코디세이 플랫폼 PASS 판정은 별도다.
 
 ## 주요 파일과 폴더
 
@@ -26,10 +26,12 @@ bash --version
 
 `uname -s`는 `Linux`여야 한다. [제공 앱 ZIP](attachments/agent-app.zip)에 x86·ARM64용 실행 파일이 들어 있다. [실습 안내](docs/B4-1-verification.md)에서 아키텍처에 맞는 파일과 `MONITOR_PROCESS` 값을 확인한다. 명령과 테스트 결과는 교육장 환경에서 실행한 것만 실측 증거로 기록한다.
 
+실습에서 확인한 제공 앱 실행 조건은 다음과 같다. 원래 안내 문구는 `AGENT_KEY_PATH`를 키 파일(`t_secret.key`) 경로처럼 적었지만, 실제 제공 바이너리는 `api_keys` **디렉터리** 경로를 받고 그 안의 `secret.key`를 요구했다. 두 파일 이름(`secret.key`, `t_secret.key`)을 모두 만들어 두고 앱은 디렉터리 경로 `AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys`로 실행했다. 키 파일 내용은 기록하지 않는다.
+
 ## 한 번 실행하면 무엇을 확인하는가?
 
 1. **앱과 포트를 따로 확인한다.** 이름이 비슷한 다른 명령을 걸러내기 위해 앱의 실행 인자를 대조한다. 기본 TCP 포트 `15034`가 `LISTEN`(포트가 연결을 기다리는 상태)인지도 별도로 확인한다. 앱은 실행 중이어도 포트 준비가 안 됐을 수 있다. 두 확인이 통과해도 그 PID(프로세스 번호)가 가리키는 앱이 포트를 열었다는 뜻은 아니다.
-2. **방화벽 상태와 시스템 자원을 확인한다.** Linux CPU 카운터는 누적값이라 기본 1초 간격으로 두 번 읽고 차이로 그 구간의 사용률을 계산한다. 메모리와 루트 파일시스템 사용률도 읽는다. 로그에 앱 PID가 함께 찍히지만 CPU·메모리 수치는 앱 하나가 아닌 시스템 전체 기준이다.
+2. **방화벽 상태와 시스템 자원을 확인한다.** 비root 계정에서는 `sudo -n ufw status`로 UFW 상태를 읽으므로 `/etc/sudoers.d/agent-monitor`의 좁은 sudo 규칙(`agent-admin`에게 `/usr/sbin/ufw status`만 비밀번호 없이 허용)이 필요하다. 규칙이 없거나 상태를 읽을 수 없으면 활성으로 추정하지 않고 `firewall: ufw=unavailable ...` 경고를 남긴다. Linux CPU 카운터는 누적값이라 기본 1초 간격으로 두 번 읽고 차이로 그 구간의 사용률을 계산한다. 메모리와 루트 파일시스템 사용률도 읽는다. 로그에 앱 PID가 함께 찍히지만 CPU·메모리 수치는 앱 하나가 아닌 시스템 전체 기준이다.
 3. **표본 한 줄을 기록하고 종료한다.** 기본 로그는 `/var/log/agent-app/monitor.log`이다. 동시에 실행되더라도 기록과 회전이 겹치지 않게 잠금을 쓰고, 기본 10 MiB를 넘기기 전에 회전해 현재 로그와 이전 로그 최대 9개를 유지한다. 매분 반복은 `agent-admin`의 cron이 담당한다.
 
 ### 앱 이름을 찾은 뒤에도 확인이 필요한 이유
@@ -56,7 +58,7 @@ echo "종료 코드: $?"
 tail -n 1 "${AGENT_LOG_DIR:-/var/log/agent-app}/monitor.log"
 ```
 
-정상적으로 점검과 기록이 끝나면 종료 코드가 `0`이고 아래 형식의 **새 로그 한 줄**이 추가된다. 화면에는 프로세스·포트·방화벽 확인 결과가 먼저 나오고, 마지막 줄에 기록한 로그와 같은 내용이 나온다. 숫자와 시각은 형식을 보여 주는 예시이며 교육장 실측값이 아니다.
+정상적으로 점검과 기록이 끝나면 종료 코드가 `0`이고 아래 형식의 **새 로그 한 줄**이 추가된다. 화면에는 프로세스·포트·방화벽 확인 결과가 먼저 나오고, 마지막 줄에 기록한 로그와 같은 내용이 나온다. 숫자와 시각은 형식을 보여 주는 예시이며, 2026-12-15 `b4-lab` 실측에서는 프로세스 OK, 포트 OK, `firewall: ufw active` 뒤에 표본 한 줄이 기록되고 종료 코드 `0`이었다.
 
 ```text
 Checking process 'agent-app-linux-x86'... [OK] (PID: 4242)
@@ -75,7 +77,7 @@ firewall: ufw active
 
 ## 검증
 
-아래 로컬 테스트는 가상 Linux 지표와 도구 응답으로 스크립트 동작을 확인한다. 교육장 환경에서 남길 SSH·방화벽·계정·앱 기동·cron 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리한다.
+아래 로컬 fixture 테스트 8건은 가상 Linux 지표와 도구 응답으로 스크립트 동작을 확인한다. 2026-12-15 `b4-lab`에서 남긴 SSH·방화벽·계정·앱 기동·monitor·cron 실측 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리한다.
 
 ```sh
 python3 -B -m unittest discover -s tests -v

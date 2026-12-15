@@ -1,18 +1,31 @@
 # B4-1 구현 설명과 실습 증거표
 
-아래 표는 제출 증거가 아니라 **실제 Ubuntu 실습 후 채울 양식**이다. 포트 제어·계정 생성·cron 설치는 스크립트가 하지 않는다. SSH/방화벽을 원격으로 바꾸기 전 기존 세션과 복구 콘솔을 확보하고, 운영 장비가 아닌 전용 실습 환경만 사용한다.
+아래 표는 **2026-12-15 OrbStack 격리 실습 환경 `b4-lab`(Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16)**에서 실제로 확인한 결과다. 포트 제어·계정 생성·cron 설치는 스크립트가 하지 않는다. SSH/방화벽을 원격으로 바꾸기 전 기존 세션과 복구 콘솔을 확보하고, 운영 장비가 아닌 전용 실습 환경만 사용한다.
 
-| 요구 | 확인할 것 | 상태 |
+| 요구 | 확인한 내용 | 상태 |
 | --- | --- | --- |
-| SSH | 유효 설정의 20022 포트와 PermitRootLogin no, 20022 실제 리슨 및 일반 계정 재접속 | 실습 필요 |
-| 방화벽 | 실제 사용 중인 UFW 또는 firewalld; 허용 TCP 20022·15034와 기본 인바운드 차단 | 실습 필요 |
-| 계정·그룹 | agent-admin/dev/test의 id. agent-test는 공용, admin/dev만 core | 실습 필요 |
-| 파일·디렉터리 | upload_files는 공용 그룹 쓰기, api_keys·/var/log/agent-app은 core만 접근. agent-test를 통한 접근 거부 확인 | 실습 필요 |
-| 제공 앱 | 일반 계정 5단계 [OK], Agent READY, TCP 15034 실제 리슨 | 실습 필요 |
-| monitor.sh | agent-dev:agent-core, 750. 정상 로그·서비스 중단 시 exit 1·방화벽 경고·자원 임계값과 로그 회전 검증 | 실습 필요 |
-| cron | agent-admin으로 매분 실행. 명시적 PATH와 로그 디렉터리, 시작 전/1~2분 후 로그 줄 수 비교 | 실습 필요 |
+| SSH | `sshd -T`에서 `port 20022`, `permitrootlogin no` 확인. `sshd`가 20022를 IPv4/IPv6로 리슨. 호스트에서 `agent-admin@192.168.139.197 -p 20022` 로그인 성공(uid=1000, 그룹 `agent-admin`·`agent-common`·`agent-core`, 종료 코드 0). 같은 20022 포트로 root SSH 시도는 `Permission denied (publickey,password)`, 종료 코드 255. 호스트에서 TCP 22 연결은 타임아웃 | 실측 완료 |
+| 방화벽 | UFW `Status: active`, 기본 정책은 incoming deny·outgoing allow·routed deny. 허용 규칙은 20022/tcp와 15034/tcp뿐이며 IPv4·IPv6 모두 적용 | 실측 완료 |
+| 계정·그룹 | `agent-admin` uid=1000(그룹 `agent-admin`·`agent-common`·`agent-core`), `agent-dev` uid=1001(그룹 `agent-dev`·`agent-common`·`agent-core`), `agent-test` uid=1002(그룹 `agent-test`·`agent-common`). `agent-common`에는 세 계정 모두, `agent-core`에는 `agent-admin`·`agent-dev`만 소속 | 실측 완료 |
+| 파일·디렉터리 | `/home/agent-admin/agent-app`은 `agent-admin:agent-common` 0750, `upload_files`는 `agent-admin:agent-common` 2770, `api_keys`는 `agent-admin:agent-core` 2770, `bin`은 `agent-dev:agent-core` 0750, `/var/log/agent-app`은 `agent-admin:agent-core` 2770. `/home/agent-admin`에는 ACL `group:agent-common:--x`(통과 전용, mask `r-x`). 세 계정 모두 `upload_files`에 파일 생성 가능, `agent-admin`·`agent-dev`는 `/var/log/agent-app` 쓰기 가능, `agent-test`는 `api_keys`와 `/var/log/agent-app` 접근 시 `Permission denied`. `api_keys` 아래 `secret.key`와 `t_secret.key`는 `agent-admin:agent-core` 0660(내용은 기록하지 않음) | 실측 완료 |
+| 제공 앱 | `/home/agent-admin/agent-app/bin/agent-app-linux-x86`는 `agent-admin:agent-core` 0750. `agent-admin`으로 `AGENT_HOME=/home/agent-admin/agent-app`, `AGENT_PORT=15034`, `AGENT_UPLOAD_DIR=/home/agent-admin/agent-app/upload_files`, `AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys`, `AGENT_LOG_DIR=/var/log/agent-app` 설정 후 실행. Boot Sequence `[1/5]`~`[5/5]` 모두 `[OK]`, `All Boot Checks Passed!`, `Agent READY`, `0.0.0.0:15034` 리슨 확인. 실습 종료 시점에도 PID 3840/3845로 실행 중 | 실측 완료 |
+| monitor.sh | `agent-dev:agent-core` 0750으로 설치. 비root 실행은 `sudo -n ufw status`를 쓰며, `/etc/sudoers.d/agent-monitor`(root:root 0440)에 `agent-admin ALL=(root) NOPASSWD: /usr/sbin/ufw status` 한 줄만 두고 `visudo -cf` 통과. 해당 명령은 허용되고 별도 `sudo -n /usr/bin/id`는 거부됨. `agent-admin` 수동 실행 시 프로세스 OK(PID 3840), 포트 OK, `firewall: ufw active`, 표본 한 줄 추가, 종료 코드 0. 아래 실패·경고·회전 검증은 통제된 실험으로 별도 확인 | 실측 완료 |
+| cron | `agent-admin` crontab에 `SHELL=/bin/bash`, 명시적 `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, `AGENT_HOME`, `AGENT_PORT=15034`, `AGENT_LOG_DIR=/var/log/agent-app`, `MONITOR_PROCESS=agent-app-linux-x86`, `* * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/cron-monitor.out 2>&1` 등록. 로그 줄 수가 2026-12-15 21:14:02 KST에 1→2로 증가. UFW 권한 수정 후 21:24:02 KST 실행에서 프로세스 OK, 포트 OK, `firewall: ufw active`, 표본 한 줄 기록 확인 | 실측 완료 |
 
-키 파일은 내용이나 계정 자격 증명을 증거에 넣지 않는다. 호스트에서 실행한 fixture 테스트는 Linux 설정 증거가 아니다.
+키 파일은 내용이나 계정 자격 증명을 증거에 넣지 않는다. fixture 테스트 8건(`python3 -B -m unittest discover -s tests -q`)은 통과했지만 Linux 설정 증거와 구분한다.
+
+### 통제 실험과 실패·경고 경로
+
+아래는 실제 랩 상태를 바꾸거나 임시 로그 디렉터리·가짜 `meminfo`/`df`/`ufw` 응답을 사용한 통제 실험이다. 합성 테스트는 임시 디렉터리에서 실행하고 정리했으며, 운영 로그에는 실제 랩 표본만 남겼다.
+
+- 앱 중지 상태: `[ERROR] Cannot find process: agent-app-linux-x86`, 종료 코드 1, 새 로그 없음.
+- 통제된 더미 프로세스로 프로세스 검사만 통과시키고 포트를 닫은 상태: `[ERROR] Cannot verify TCP LISTEN on port 15034`, 종료 코드 1, 새 로그 없음.
+- UFW sudo 규칙 적용 전 비root 실행: `[WARNING] firewall: ufw=unavailable firewalld=unavailable`, 종료 코드 0. 읽을 수 없거나 비활성인 상태의 경고 경로이며, sudo 규칙 적용 후 실제 활성 UFW에서는 `firewall: ufw active`, 종료 코드 0.
+- 실제 CPU 부하: `[WARNING] CPU 33.44% > 20%`, 종료 코드 0.
+- 통제된 합성 `meminfo`: `[WARNING] MEM 50.00% > 10%`, 종료 코드 0.
+- 통제된 가짜 `df`: `[WARNING] DISK 81% > 80%`, 종료 코드 0.
+- 통제된 가짜 `ufw`가 `Status: inactive`를 반환: `[WARNING] firewall: ufw=inactive`, 종료 코드 0.
+- 격리 테스트 로그 디렉터리에서 기본 10 MiB 임계값으로 `monitor.log`를 `monitor.log.1`로 회전하고 새 `monitor.log` 생성, 종료 코드 0.
 
 ## 구술 준비
 
@@ -34,9 +47,9 @@
 
 제공 실행 파일 이름 그대로 쓴다면 `agent-admin`의 수동 점검과 cron 모두에 해당 `MONITOR_PROCESS` 값을 넣는다. 예: x86-64 게스트의 수동 점검은 `MONITOR_PROCESS=agent-app-linux-x86 "$AGENT_HOME/bin/monitor.sh"`. cron에는 실제 절대 스크립트 경로와 계정 환경에 맞는 PATH·로그 경로도 함께 기록한다. `MONITOR_PROCESS`는 보안상 경로가 아니라 파일명만 받는다. `agent_app.py`는 별도 Python 버전이 있는 경우의 기본값이다.
 
-ZIP의 ELF 헤더만 확인했다. 공식 부팅 5단계, 배포판·게스트 아키텍처, 부팅 후 점검 및 cron 누적은 교육장 환경에서 실제 실행하기 전까지 미확인이다.
+제공 바이너리는 2026-12-15 `b4-lab`(Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16)에서 직접 실행해 5단계 `[OK]`, `All Boot Checks Passed!`, `Agent READY`, TCP 15034 리슨까지 확인했다. 다만 원래 안내 문구는 `AGENT_KEY_PATH`를 키 파일(`t_secret.key`) 경로처럼 적었지만, 실제 바이너리는 `api_keys` 디렉터리 경로와 그 안의 `secret.key`를 요구했다. 실습에서는 `secret.key`와 `t_secret.key`를 모두 만들어 두고 디렉터리 경로로 실행했다. 키 내용은 증거에 남기지 않는다.
 
 ### 교육장 점검 전 확인할 도구
-Bash, procps의 `pgrep`, iproute2의 `ss`, util-linux의 `flock`, `awk`, `df`와 실제 방화벽 백엔드가 필요하다. `agent-admin`에게 기존 로그 디렉터리 쓰기 권한이 있어야 한다. 권한이 없어 방화벽 상태를 읽지 못할 때는 활성이라고 가정하지 않고 경고한다.
+Bash 5.1.16, procps의 `pgrep`, iproute2의 `ss`, util-linux의 `flock`, `awk`, `df`, UFW가 `b4-lab`에서 동작하는 것을 확인했다. `agent-admin`에게 기존 로그 디렉터리(`/var/log/agent-app`, `agent-admin:agent-core` 2770) 쓰기 권한이 있어야 한다. 비root `monitor.sh`가 UFW 상태를 읽으려면 `/etc/sudoers.d/agent-monitor`에 `agent-admin ALL=(root) NOPASSWD: /usr/sbin/ufw status`만 허용하는 규칙(root:root 0440, `visudo -cf` 통과)이 필요하다. 이 좁은 규칙은 `ufw status` 한 명령만 허용하며, 다른 `sudo` 실행은 비밀번호를 요구하도록 유지한다. 권한이 없어 방화벽 상태를 읽지 못할 때는 활성이라고 가정하지 않고 `firewall: ufw=unavailable` 경고를 남긴다.
 
-잠금과 회전의 관리 범위는 새 로그 디렉터리의 `monitor.log` 및 `.1`~`.9`다. 구형 회전 도구가 만든 로그는 자동 삭제하지 않는다. 프로세스 실행 인자와 TCP LISTEN은 별개의 검사다. 포트를 해당 PID가 열었는지는 Linux 실습에서 별도 확인한다.
+잠금과 회전의 관리 범위는 새 로그 디렉터리의 `monitor.log` 및 `.1`~`.9`다. 구형 회전 도구가 만든 로그는 자동 삭제하지 않는다. 프로세스 실행 인자와 TCP LISTEN은 별개의 검사다. 랩에서는 앱 실행 중 TCP 15034 리슨을 확인했지만, `monitor.sh`는 프로세스 존재와 포트 리슨을 각각 확인할 뿐 해당 PID가 그 포트를 열었다는 연결까지 검증하지 않는다.
