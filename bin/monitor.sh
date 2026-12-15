@@ -26,7 +26,9 @@ check_firewall() {
         state=unavailable
         case $name in
             ufw)
-                if result=$(ufw status 2>/dev/null); then
+                local -a ufw_status=(ufw status)
+                (( EUID == 0 )) || ufw_status=(sudo -n "${ufw_status[@]}")
+                if result=$("${ufw_status[@]}" 2>/dev/null); then
                     case ${result%%$'\n'*} in
                         'Status: active') state=active ;;
                         'Status: inactive') state=inactive ;;

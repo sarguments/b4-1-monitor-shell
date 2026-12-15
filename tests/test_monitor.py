@@ -11,6 +11,7 @@ case "${0##*/}" in
 pgrep) [ "${NO_PID:-0}" = 0 ] || exit 1; echo 4242;;
 ss) [ "${NO_PORT:-0}" = 0 ] || exit 0; echo 'LISTEN 0 128 0.0.0.0:15034 0.0.0.0:*';;
 ufw) echo "Status: ${FIREWALL:-active}";;
+sudo) [ "${1:-}" = "-n" ] || exit 1; shift; exec "$@";;
 df) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 100 81 19 81%% /\n';;
 sleep) printf 'cpu 40 0 0 160 0 0 0 0 0 0\n' > "$MONITOR_PROC_ROOT/stat";;
 flock) exit 0;;
@@ -33,7 +34,7 @@ class Monitor(unittest.TestCase):
         stub = self.path / "stub"
         stub.write_text(STUB)
         stub.chmod(0o755)
-        for name in ("pgrep", "ss", "ufw", "df", "sleep", "flock"):
+        for name in ("pgrep", "ss", "ufw", "sudo", "df", "sleep", "flock"):
             (self.path / name).symlink_to(stub)
 
     def run_monitor(self, **extra):
@@ -77,6 +78,11 @@ class Monitor(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertRegex(out.stdout + out.stderr, r"(?mi)\[WARNING\].*firewall")
         self.assertTrue((self.log / "monitor.log").is_file())
+
+    def test_active_firewall_is_reported(self):
+        out = self.run_monitor(FIREWALL="active")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("firewall: ufw active", out.stdout)
 
     def test_rotation_keeps_at_most_ten_total_files(self):
         for i in range(1, 10):
