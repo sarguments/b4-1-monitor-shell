@@ -1,10 +1,10 @@
 # B4-1 컴퓨터가 알아서 자기 상태를 점검하게 만들기
 
-코디세이 제공 앱의 실행 여부와 TCP 포트가 연결을 기다리는 상태인지 각각 확인하는 Bash 스크립트다. 점검을 통과하면 시스템 자원 사용량 한 줄을 기록한다. `bin/monitor.sh`는 SSH(원격 터미널 접속)·방화벽·계정 설정과 cron(정해진 주기로 명령을 실행하는 스케줄러) 등록을 변경하지 않는다. 실습 환경의 SSH·방화벽·계정·cron 설정은 별도 프로비저닝 스크립트 `scripts/setup-lab.sh`가 담당한다.
+코디세이 제공 앱의 실행 여부와 TCP 포트가 연결을 기다리는 상태인지 각각 확인하는 Bash 스크립트다. 점검을 통과하면 시스템 자원 사용량 한 줄을 기록한다. `bin/monitor.sh`는 SSH(원격 터미널 접속)·방화벽·계정 설정과 cron(정해진 주기로 명령을 실행하는 스케줄러) 등록을 변경하지 않는다. 실습 환경의 SSH·방화벽·계정·cron 설정은 별도 프로비저닝(실습 서버의 계정·설정을 한 번에 준비하는 일) 스크립트 `scripts/setup-lab.sh`가 담당한다.
 
 **시작점:** [`bin/monitor.sh`](bin/monitor.sh)는 Linux에서 한 번 점검하고 종료한다. 실행 전에 아래 [실행 환경 확인](#실행-환경-확인)부터 본다.
 
-**검증 상태:** 테스트 18건(관제 9건, 구성 9건)이 `python3 -B -m unittest discover -s tests -q`로 통과한다. Ubuntu 22.04.5 LTS x86_64 격리 VM에서 세 번 실측했다. 2026-12-15 `b4-lab`에서는 SSH(20022 포트, root 로그인 거부), UFW(활성, 20022/15034만 허용), 계정·그룹·ACL 접근 제어, 제공 앱 부팅과 15034 리슨, `monitor.sh` 정상/실패/경고/회전, `agent-admin` cron 매분 실행을 확인했다. 같은 날 래퍼로 새로 만든 `b4-lab-fresh`에서도 같은 항목을 재현했다. 2026-12-16에는 방화벽 판정과 로그 준비 절차를 바꾼 `849779a`를 새 VM `b4-lab-849779a`에서 다시 구성해, 재실행 시 기존 로그 보존과 범위 밖 UFW 규칙이 있을 때의 중단까지 확인했다. 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 있다.
+**검증 상태:** 테스트 18건(관제 9건, 구성 9건)이 `python3 -B -m unittest discover -s tests -q`로 통과한다. Ubuntu 22.04.5 LTS x86_64 격리 VM에서 세 번 실측했다. 2026-12-15 `b4-lab`에서는 SSH(20022 포트, root 로그인 거부), UFW 방화벽(활성, 20022/15034만 허용), 계정·그룹·ACL(파일마다 사용자·그룹별 권한을 따로 주는 기능) 접근 제어, 제공 앱 부팅과 15034 포트 대기, `monitor.sh` 정상/실패/경고/회전, `agent-admin` cron 매분 실행을 확인했다. 같은 날 래퍼로 새로 만든 `b4-lab-fresh`에서도 같은 항목을 재현했다. 2026-12-16에는 방화벽 판정과 로그 준비 절차를 바꾼 `849779a`를 새 VM `b4-lab-849779a`에서 다시 구성해, 재실행 시 기존 로그 보존과 범위 밖 UFW 규칙이 있을 때의 중단까지 확인했다. 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 있다.
 
 **보너스:** 보너스 과제(`report.sh`, 날짜별 로그 보존 정책)는 수행하지 않았다.
 
@@ -14,14 +14,14 @@
 - [`attachments/`](attachments/): Linux에서 실행할 코디세이 제공 앱 ZIP이다.
 - [`docs/B4-1-verification.md`](docs/B4-1-verification.md): 실습 환경 설정과 확인 결과를 기록한 증거표다.
 - [`scripts/setup-lab.sh`](scripts/setup-lab.sh): Ubuntu 22.04 전용 실습 환경 프로비저닝 스크립트다.
-- [`scripts/create-b4-lab.sh`](scripts/create-b4-lab.sh): macOS+OrbStack에서 새 격리 VM을 만들어 `setup-lab.sh`를 실행하는 래퍼다.
+- [`scripts/create-b4-lab.sh`](scripts/create-b4-lab.sh): macOS+OrbStack(맥에서 리눅스 VM을 띄우는 앱)에서 새 격리 VM을 만들어 `setup-lab.sh`를 실행하는 래퍼(다른 스크립트를 대신 불러 주는 스크립트)다.
 - [`tests/test_monitor.py`](tests/test_monitor.py): 맥에서도 실행할 수 있는 모의 점검 테스트다.
 
 ## 실습 환경 재현
 
 `bin/monitor.sh`는 점검과 로그 기록만 담당한다. 실습 계정·SSH·방화벽·cron·앱 실행까지 구성하려면 전용 스크립트를 쓴다.
 
-- [`scripts/setup-lab.sh`](scripts/setup-lab.sh): Ubuntu 22.04 게스트에서 직접 실행하는 프로비저닝 스크립트다. 필요한 패키지 설치, 계정·그룹, 디렉터리 권한·ACL, 키 파일, 제공 앱과 `monitor.sh` 설치, SSH·UFW·sudo 규칙·cron 설정, 앱 실행과 monitor 점검 1회까지 처리한다. 여러 번 실행해도 앱 프로세스·UFW 규칙·cron을 중복으로 만들지 않는다. 실제로 실행하는 설정 명령은 [증거표의 설정 명령 기록](docs/B4-1-verification.md#설정-명령-기록)에 값을 풀어 옮겼다.
+- [`scripts/setup-lab.sh`](scripts/setup-lab.sh): Ubuntu 22.04 게스트(VM 안의 OS)에서 직접 실행하는 프로비저닝 스크립트다. 필요한 패키지 설치, 계정·그룹, 디렉터리 권한·ACL, 키 파일, 제공 앱과 `monitor.sh` 설치, SSH·UFW·sudo 규칙·cron 설정, 앱 실행과 monitor 점검 1회까지 처리한다. 여러 번 실행해도 앱 프로세스·UFW 규칙·cron을 중복으로 만들지 않는다. 실제로 실행하는 설정 명령은 [증거표의 설정 명령 기록](docs/B4-1-verification.md#설정-명령-기록)에 값을 풀어 옮겼다.
 - [`scripts/create-b4-lab.sh`](scripts/create-b4-lab.sh): macOS+OrbStack 호스트에서 격리된 Ubuntu 22.04 amd64 VM(4G, 2 CPU)을 새로 만들고 스크립트·바이너리·제공 앱 ZIP을 업로드해 `sudo -n bash /tmp/b41/scripts/setup-lab.sh`를 실행하는 래퍼다. 기본 머신 이름은 `b4-lab-repro`이며 만든 VM을 자동으로 삭제하지 않는다.
 
 macOS+OrbStack 호스트에서는 래퍼로 재현한다. 같은 이름의 VM이 이미 있으면 실패한다.
@@ -66,7 +66,7 @@ bash --version
 
 1. **앱과 포트를 따로 확인한다.** 이름이 비슷한 다른 명령을 걸러내기 위해 앱의 실행 인자를 대조한다. 기본 TCP 포트 `15034`가 `LISTEN`(포트가 연결을 기다리는 상태)인지도 별도로 확인한다. 앱은 실행 중이어도 포트 준비가 안 됐을 수 있다. 그 PID(프로세스 번호)가 해당 포트를 열었는지까지 연결해 보지는 않는다.
 2. **방화벽 상태와 시스템 자원을 확인한다.** 비root 계정에서는 `sudo -n ufw status`로 UFW 상태를 읽으므로 `/etc/sudoers.d/agent-monitor`의 좁은 sudo 규칙(`agent-core` 그룹인 `agent-admin`·`agent-dev`에게 `/usr/sbin/ufw status`만 비밀번호 없이 허용)이 필요하다. 규칙이 없거나 상태를 읽을 수 없으면 활성으로 추정하지 않고 `firewall: ufw=unavailable ...` 경고를 남긴다. Linux CPU 카운터는 누적값이라 기본 1초 간격으로 두 번 읽고 차이로 그 구간의 사용률을 계산한다. 메모리와 루트 파일시스템 사용률도 읽는다. 로그에 앱 PID가 함께 찍히지만 CPU·메모리 수치는 앱 하나가 아닌 시스템 전체 기준이다.
-3. **표본 한 줄을 기록하고 종료한다.** 기본 로그는 `/var/log/agent-app/monitor.log`이다. 동시에 실행되더라도 기록과 회전이 겹치지 않게 잠금을 쓰고, 기본 10 MiB를 넘기기 전에 회전해 현재 로그와 이전 로그 최대 9개를 유지한다. 로그·잠금 파일은 `umask 007`로 만들어 0660이 되므로, cron을 돌리는 `agent-admin`과 직접 실행하는 `agent-dev`가 같은 `agent-core` 그룹으로 함께 기록할 수 있다. 매분 반복은 `agent-admin`의 cron이 담당한다.
+3. **표본 한 줄을 기록하고 종료한다.** 기본 로그는 `/var/log/agent-app/monitor.log`이다. 동시에 실행되더라도 기록과 회전이 겹치지 않게 잠금을 쓰고, 기본 10 MiB를 넘기기 전에 회전(현재 로그를 `monitor.log.1`로 밀어내고 새 파일로 시작)해 현재 로그와 이전 로그 최대 9개를 유지한다. 로그·잠금 파일은 `umask 007`(새 파일에서 다른 사용자 권한을 빼는 설정)로 만들어 0660(소유자·그룹만 읽기·쓰기)이 되므로, cron을 돌리는 `agent-admin`과 직접 실행하는 `agent-dev`가 같은 `agent-core` 그룹으로 함께 기록할 수 있다. 매분 반복은 `agent-admin`의 cron이 담당한다.
 
 ### 앱 이름을 찾은 뒤에도 확인이 필요한 이유
 
