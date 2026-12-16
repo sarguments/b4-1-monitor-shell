@@ -3,3 +3,6 @@
 .env
 .env.*
 !.env.example
+
+# Python 테스트 실행 캐시
+__pycache__/
