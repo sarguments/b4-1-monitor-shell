@@ -18,7 +18,7 @@ OrbStack 실습 VM 목록:
 
 키 파일은 내용이나 계정 자격 증명을 증거에 넣지 않는다. 2026-12-15에는 맥에서 관제 테스트 9건도 통과했다. 설정에 쓴 명령은 [설정 명령 기록](#설정-명령-기록)에, 각 요구의 설정 파일과 확인 명령 출력은 [실제 설정과 확인 명령](#실제-설정과-확인-명령)에 옮겼다. 일부만 옮긴 출력은 해당 위치에 따로 표시했다.
 
-이후 추가한 [구성 테스트](../tests/test_setup.py)는 UFW 영문 출력 예시와 임시 로그 디렉터리를 사용한다. `python3 -B -m unittest discover -s tests -q`로 관제 테스트와 함께 실행한다. 변경한 구성 절차의 Ubuntu 직접 재확인은 남아 있다.
+이후 추가한 [구성 테스트](../tests/test_setup.py)는 UFW 영문 출력 예시와 임시 로그 디렉터리를 사용한다. `python3 -B -m unittest discover -s tests -q`로 관제 테스트와 함께 실행한다. 변경한 구성 절차는 2026-12-16 새 VM `b4-lab-849779a`에서 Ubuntu로 다시 확인했다([아래 절](#b4-lab-849779a-재검증-2026-12-16)). 사용자 본인의 직접 재현은 남아 있다.
 
 ## 재현 스크립트와 새 VM 검증
 
@@ -150,6 +150,63 @@ sudoers 파일과 동작:
 같은 VM에서 `setup-lab.sh`를 다시 실행해 멱등성을 확인했다. `[INFO] Existing agent-app-linux-x86 process kept running`을 출력했고 PID는 실행 전 4051, 실행 후 4051로 같았다. `ufw status numbered` 항목은 20022/tcp, 15034/tcp와 각 IPv6 대응을 합쳐 4개로 유지됐고 중복되지 않았다. crontab은 이전과 같았고 monitor 로그에는 22:15:36 재실행 점검 줄이 추가됐다.
 
 `b4-lab-fresh` VM은 점검용으로 실행 상태를 유지한다.
+
+### `b4-lab-849779a` 재검증 (2026-12-16)
+
+커밋 `849779a`에서 바꾼 UFW 판정과 로그 준비 절차가 실제 Ubuntu에서 동작하는지 새 VM으로 다시 확인했다. 깨끗한 작업 트리(HEAD `849779a`)에서 `./scripts/create-b4-lab.sh b4-lab-849779a`를 실행했고, 15:16:07~15:16:45 KST에 종료 코드 0으로 끝났다. 머신은 Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16이다.
+
+**1. 새 VM 구성.** setup 마지막에 `[OK] B4-1 lab environment is ready`와 `ufw: active, allowed 20022/tcp and 15034/tcp`가 나왔다. 새 판정 함수가 실제 `LC_ALL=C ufw status verbose` 출력(IPv6 줄 포함)을 통과했다는 뜻이다.
+
+```text
+$ sshd -T | grep -E "^(port|permitrootlogin) "
+port 20022
+permitrootlogin no
+$ LC_ALL=C ufw status verbose
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+20022/tcp                  ALLOW IN    Anywhere
+15034/tcp                  ALLOW IN    Anywhere
+20022/tcp (v6)             ALLOW IN    Anywhere (v6)
+15034/tcp (v6)             ALLOW IN    Anywhere (v6)
+```
+
+계정·그룹, `/etc/sudoers.d/agent-monitor`, `agent-admin` crontab은 `b4-lab-fresh`와 같았다. 권한 경계도 다시 확인했다. `agent-test`의 키 읽기는 종료 코드 1, 로그 디렉터리 목록은 2, 로그 쓰기는 1이었고 `upload_files` 쓰기는 0이었다. `agent-test`의 `sudo -n ufw status`는 `a password is required`, `agent-dev`의 `sudo -n id`는 종료 코드 1로 거부됐다.
+
+**2. 같은 VM에서 재실행.** cron 기록이 쌓인 뒤 `setup-lab.sh`를 다시 실행했다(종료 코드 0, `[INFO] Existing agent-app-linux-x86 process kept running`).
+
+| 항목 | 재실행 전 | 재실행 후 |
+| --- | --- | --- |
+| `monitor.log` 파일 번호(inode)·권한 | 21327, `660 agent-admin:agent-core` | 21327, `660 agent-admin:agent-core` |
+| `monitor.log` 줄 수 | 3 | 4 (기존 3줄 유지, 재실행 점검 1줄 추가) |
+| `.monitor.lock` 파일 번호 | 21328 | 21328 |
+| `ufw status numbered`의 ALLOW 수 | 4 | 4 |
+| crontab 해시 | `7507a5b2abdd7127` | `7507a5b2abdd7127` |
+| 앱 PID | 4067·4073 | 4067·4073 |
+
+**3. 범위 밖 수신 허용이 있으면 중단.** `ufw allow 8080/tcp`를 추가하고 다시 실행하자 아래 오류와 종료 코드 1로 멈췄고, `[OK]`는 나오지 않았다. 8080 규칙(IPv4·IPv6)은 지워지지 않고 그대로 있었다. 규칙을 지운 뒤 다시 실행하면 종료 코드 0으로 통과했고 ALLOW는 다시 4개였다.
+
+```text
+[ERROR] UFW 활성 상태·기본 정책·수신 허용 범위를 확인하지 못했습니다. 기존 규칙은 삭제하지 않았습니다. ufw status verbose 결과를 확인하세요
+```
+
+**4. 문서의 수동 로그 준비 절차.** [monitor.sh 로그·잠금 파일](#monitorsh-로그잠금-파일)의 Bash 블록을 그대로 꺼내 root로 실행했다. 먼저 회전본 `monitor.log.1`(내용 1줄, `640 agent-admin:agent-admin`)을 만들어 두었다.
+
+| 파일 | 실행 전 | 실행 후 |
+| --- | --- | --- |
+| `monitor.log` | inode 21327, `660 agent-core`, 해시 `2af943930d3f` | 같음 |
+| `monitor.log.1` | inode 21351, `640 agent-admin`, 해시 `8c859a864d41` | inode·해시 같음, `660 agent-core`로 맞춤 |
+| `.monitor.lock` | inode 21328, `660 agent-core` | 같음 |
+
+종료 코드는 0이었고 없던 `monitor.log.2`~`.9`는 만들지 않았다. `monitor.log.3`을 `/etc/passwd`로 향하는 심볼릭 링크로 두면 `로그 경로 확인 필요: /var/log/agent-app/monitor.log.3`과 종료 코드 1로 멈췄고 `/etc/passwd`는 `644 root:root` 그대로였다. `monitor.log.4`를 FIFO로 두어도 같은 메시지와 종료 코드 1이었다. 이어 `agent-dev`가 직접 실행한 `monitor.sh`(종료 코드 0)도 같은 `monitor.log`(inode 21327)에 이어 기록했다.
+
+**5. cron과 접속.** `agent-admin` cron이 15:17:02부터 15:21:02까지 매분 기록했고 syslog에도 매분 `CRON[...]: (agent-admin) CMD (...monitor.sh ...)`가 남았다. 같은 OrbStack의 다른 격리 머신에서 접속을 시험했다. `ssh -p 20022 root@192.168.139.17`은 `Permission denied (publickey,password).`와 종료 코드 255로 거부됐고, 22 포트는 연결되지 않았으며(`nc -z` 종료 코드 1), 20022와 15034 포트는 연결됐다(종료 코드 0). 일반 계정 SSH 로그인은 이번에 시험하지 않았다.
+
+`b4-lab-849779a` VM은 점검용으로 실행 상태를 유지한다.
 
 ## 설정 명령 기록
 

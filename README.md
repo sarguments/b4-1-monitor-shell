@@ -4,7 +4,7 @@
 
 **시작점:** [`bin/monitor.sh`](bin/monitor.sh)는 Linux에서 한 번 점검하고 종료한다. 실행 전에 아래 [실행 환경 확인](#실행-환경-확인)부터 본다.
 
-**검증 상태:** 2026-12-15 기준 fixture 테스트 9건(`python3 -B -m unittest discover -s tests -q`)을 통과했고, OrbStack 격리 실습 환경 `b4-lab`(Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16)에서 SSH(20022 포트, root 로그인 거부), UFW(활성·허용 20022/15034), 계정·그룹·ACL 접근 제어, 제공 앱 5단계 부팅·`Agent READY`·15034 리슨, `monitor.sh` 정상/실패/경고/회전, `agent-admin` cron 매분 실행까지 실측했다. 같은 날 `create-b4-lab.sh` 래퍼로 새로 만든 `b4-lab-fresh` VM에서도 프로비저닝과 동일 항목을 재현했다. 자세한 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리했다.
+**검증 상태:** 2026-12-15 기준 fixture 테스트 9건(`python3 -B -m unittest discover -s tests -q`)을 통과했고, OrbStack 격리 실습 환경 `b4-lab`(Ubuntu 22.04.5 LTS x86_64, Bash 5.1.16)에서 SSH(20022 포트, root 로그인 거부), UFW(활성·허용 20022/15034), 계정·그룹·ACL 접근 제어, 제공 앱 5단계 부팅·`Agent READY`·15034 리슨, `monitor.sh` 정상/실패/경고/회전, `agent-admin` cron 매분 실행까지 실측했다. 같은 날 `create-b4-lab.sh` 래퍼로 새로 만든 `b4-lab-fresh` VM에서도 프로비저닝과 동일 항목을 재현했다. 2026-12-16에는 방화벽 판정과 로그 준비 절차를 바꾼 커밋 `849779a`를 새 VM `b4-lab-849779a`에서 다시 구성해 같은 항목과 재실행 보존, 범위 밖 UFW 규칙 중단, 수동 로그 준비 절차를 확인했다. 현재 테스트는 관제 9건과 구성 9건, 모두 18건이다. 자세한 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리했다.
 
 **보너스:** 보너스 과제(`report.sh`, 날짜별 로그 보존 정책)는 수행하지 않았다.
 
@@ -111,7 +111,7 @@ firewall: ufw active
 
 ## 검증
 
-아래 명령은 가상 Linux 지표를 쓰는 관제 테스트 9건과 UFW 출력 예시·임시 로그 파일을 쓰는 [구성 테스트](tests/test_setup.py) 9건을 실행한다. 2026-12-15 `b4-lab`과 `b4-lab-fresh`의 [Ubuntu 실측 기록](docs/B4-1-verification.md)은 당시 구성 기준이다. 변경한 방화벽 판정과 로그 준비 절차는 Ubuntu에서 직접 다시 확인해야 한다.
+아래 명령은 가상 Linux 지표를 쓰는 관제 테스트 9건과 UFW 출력 예시·임시 로그 파일을 쓰는 [구성 테스트](tests/test_setup.py) 9건을 실행한다. 2026-12-15 `b4-lab`·`b4-lab-fresh`와 2026-12-16 `b4-lab-849779a`의 Ubuntu 실측은 [실습 안내와 증거표](docs/B4-1-verification.md)에 있다. 변경한 방화벽 판정과 로그 준비 절차는 `b4-lab-849779a`에서 확인했다.
 
 ```sh
 python3 -B -m unittest discover -s tests -q
