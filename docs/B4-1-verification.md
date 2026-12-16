@@ -16,7 +16,9 @@ OrbStack 실습 VM 목록:
 | monitor.sh | `agent-dev:agent-core` 0750으로 설치. 비root 실행은 `sudo -n ufw status`를 쓰며, `/etc/sudoers.d/agent-monitor`(root:root 0440)에 `%agent-core ALL=(root) NOPASSWD: /usr/sbin/ufw status` 한 줄만 두고 `visudo -cf` 통과. `agent-admin`·`agent-dev`는 해당 명령만 허용되고 `sudo -n /usr/bin/id`는 거부되며, `agent-test`는 둘 다 거부됨. `agent-admin`과 `agent-dev` 수동 실행 모두 프로세스 OK, 포트 OK, `firewall: ufw active`, 표본 한 줄 추가, 종료 코드 0. `agent-test`는 실행 자체가 `Permission denied`(종료 코드 126). 아래 실패·경고·회전 검증은 통제된 실험으로 별도 확인 | 실측 완료 |
 | cron | `agent-admin` crontab에 `SHELL=/bin/bash`, 명시적 `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, `AGENT_HOME`, `AGENT_PORT=15034`, `AGENT_LOG_DIR=/var/log/agent-app`, `MONITOR_PROCESS=agent-app-linux-x86`, `* * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/cron-monitor.out 2>&1` 등록. 로그 줄 수가 2026-12-15 21:14:02 KST에 1→2로 증가. 22:36:02 KST 자동 실행에서도 프로세스 OK, 포트 OK, `firewall: ufw active`, 표본 한 줄 기록 확인 | 실측 완료 |
 
-키 파일은 내용이나 계정 자격 증명을 증거에 넣지 않는다. 맥에서 돌리는 fixture 테스트 9건(`python3 -B -m unittest discover -s tests -q`)도 통과했다. 설정에 쓴 명령은 [설정 명령 기록](#설정-명령-기록)에, 각 요구의 설정 파일과 확인 명령 출력은 [실제 설정과 확인 명령](#실제-설정과-확인-명령)에 옮겼다. 일부만 옮긴 출력은 해당 위치에 따로 표시했다.
+키 파일은 내용이나 계정 자격 증명을 증거에 넣지 않는다. 2026-12-15에는 맥에서 관제 테스트 9건도 통과했다. 설정에 쓴 명령은 [설정 명령 기록](#설정-명령-기록)에, 각 요구의 설정 파일과 확인 명령 출력은 [실제 설정과 확인 명령](#실제-설정과-확인-명령)에 옮겼다. 일부만 옮긴 출력은 해당 위치에 따로 표시했다.
+
+이후 추가한 [구성 테스트](../tests/test_setup.py)는 UFW 영문 출력 예시와 임시 로그 디렉터리를 사용한다. `python3 -B -m unittest discover -s tests -q`로 관제 테스트와 함께 실행한다. 변경한 구성 절차의 Ubuntu 직접 재확인은 남아 있다.
 
 ## 재현 스크립트와 새 VM 검증
 
@@ -39,7 +41,7 @@ sudo bash scripts/setup-lab.sh
 
 **준비물:** 래퍼는 macOS와 OrbStack, 독립 실행은 Ubuntu 22.04와 Bash가 필요하다. 운영 장비가 아닌 전용 VM과 복구 콘솔 접근이 필요하다.
 
-**주의 사항:** SSH가 20022 포트로 재시작되고 root 원격 로그인이 막히며 UFW 설정이 바뀐다. `agent-admin` crontab은 통째로 실습 정의로 교체된다. 기존 UFW 허용 규칙은 삭제하거나 초기화하지 않고 보존하며, 추가 허용 규칙이 있으면 경고만 출력한다. 앱은 `agent-admin` 소유로 백그라운드에서 시작되고 `/var/log/agent-app/agent-app.out`에 로그를 남긴다. 키 기본값은 테스트용이며 `B41_KEY_VALUE`로 덮어쓸 수 있고, 키 값은 화면이나 로그에 출력하지 않는다.
+**주의 사항:** SSH가 20022 포트로 재시작되고 root 원격 로그인이 막히며 UFW 설정이 바뀐다. 구성 도구는 기존 UFW 규칙을 삭제하거나 초기화하지 않는다. [방화벽 확인](#방화벽ufw)에 실패하면 준비 완료를 표시하지 않고 중단한다. 이미 적용한 설정은 자동으로 되돌리지 않는다. 확인을 통과한 뒤에는 `agent-admin` crontab을 통째로 실습 정의로 교체한다. 앱은 `agent-admin` 소유로 백그라운드에서 시작되고 `/var/log/agent-app/agent-app.out`에 로그를 남긴다. 키 기본값은 테스트용이며 `B41_KEY_VALUE`로 덮어쓸 수 있고, 키 값은 화면이나 로그에 출력하지 않는다.
 
 ### `b4-lab-fresh` 검증 (2026-12-15)
 
@@ -172,7 +174,12 @@ ufw default deny routed
 ufw allow 20022/tcp
 ufw allow 15034/tcp
 ufw --force enable
+LC_ALL=C ufw status verbose
 ```
+
+구성 도구는 `Status: active`와 기본 정책(수신 차단·발신 허용·전달 차단)을 먼저 확인한다. 이어 IPv4에서 20022/tcp와 15034/tcp가 각각 한 번씩 `ALLOW IN`으로 모든 출발지(`Anywhere`)에 열렸는지 본다. 표에 IPv6가 보이면 IPv6에서도 두 포트가 같은 조건을 만족해야 한다.
+
+`OUT`(발신)과 `FWD`(전달)는 수신 허용에 포함하지 않는다. 다른 수신 허용이나 접속 횟수를 제한하며 허용하는 `LIMIT IN`, 필수 포트와 충돌하는 차단 규칙이 있으면 구성을 중단한다. 출발지나 인터페이스가 한정된 규칙처럼 이 실습의 단순한 표 형식으로 판정하기 어려워도 중단하고 사람이 실제 출력을 확인한다. 이는 관제 중 방화벽 비활성을 경고만 하는 `monitor.sh`와 다르다.
 
 ### 계정·그룹 생성
 
@@ -242,15 +249,37 @@ visudo -cf /etc/sudoers.d/agent-monitor
 
 ### monitor.sh 로그·잠금 파일
 
+아래는 기존 기록을 보존하며 권한을 맞추는 Bash 절차다. 앱 설치와 마찬가지로 전용 실습 VM에서만 사용하며, 다른 작업이 로그를 기록하거나 회전하지 않는 시점에 실행한다. 오류가 나면 이후 단계를 진행하지 않는다.
+
 ```bash
-# 없으면 agent-admin 소유로 만들고, 이미 있는 파일도 0660으로 맞춘다
-install -m 0660 -o agent-admin -g agent-core /dev/null /var/log/agent-app/monitor.log
-install -m 0660 -o agent-admin -g agent-core /dev/null /var/log/agent-app/.monitor.lock
-chgrp agent-core /var/log/agent-app/monitor.log* /var/log/agent-app/.monitor.lock
-chmod 0660 /var/log/agent-app/monitor.log* /var/log/agent-app/.monitor.lock
+(
+    set -eC
+    umask 007
+    dir=/var/log/agent-app
+    [[ -d $dir && ! -L $dir ]] || exit 1
+    files=("$dir/monitor.log" "$dir/.monitor.lock" "$dir"/monitor.log.{1..9})
+    # 연결 대상이 사라진 링크도 포함해 모든 경로를 먼저 확인한다
+    for f in "${files[@]}"; do
+        if [[ -L $f || ( -e $f && ! -f $f ) ]]; then
+            printf '로그 경로 확인 필요: %s\n' "$f" >&2
+            exit 1
+        fi
+    done
+    for f in "$dir/monitor.log" "$dir/.monitor.lock"; do
+        if [[ ! -e $f ]]; then
+            : > "$f"
+            chown agent-admin:agent-core "$f"
+        fi
+    done
+    for f in "${files[@]}"; do
+        [[ -f $f && ! -L $f ]] || continue
+        chgrp agent-core "$f"
+        chmod 0660 "$f"
+    done
+)
 ```
 
-스크립트는 `install`을 파일이 없을 때만 실행하고 심볼릭 링크는 건드리지 않는다.
+`set -eC`는 명령 실패 시 괄호 안의 작업을 중단하고, `>`로 이미 있는 일반 파일을 덮어쓰지 못하게 한다. `monitor.log`와 `.monitor.lock`만 없을 때 만들며 회전본 `.1`~`.9`는 새로 만들지 않는다. 기존 파일은 내용과 파일 번호(inode)를 유지하므로 잠금 대상도 바뀌지 않는다.
 
 ### 환경 변수와 앱 실행
 
@@ -525,7 +554,7 @@ firewall: ufw active
 
 `/proc/stat`의 CPU 값은 부팅 후 누적값이라 한 번 읽어서는 지금 사용률을 알 수 없다. 1초 간격으로 두 번 읽고, 그 사이 전체 증가량 중 유휴(`idle`+`iowait`)를 뺀 비율을 사용률로 쓴다.
 
-### 방화벽 상태는 경고만 남긴다
+### 관제 중 방화벽 상태는 경고만 남긴다
 
 앱이 정상이면 장애 분석에 쓸 자원 로그는 계속 쌓여야 하므로, 방화벽이 꺼져 있거나 상태를 읽을 수 없어도 종료하지 않고 `[WARNING]`만 출력한다. 상태를 읽지 못한 경우를 켜져 있다고 가정하지 않는다. 일반 계정에서 `ufw status`를 읽도록 `agent-core` 그룹에 이 명령 하나만 sudo로 허용했다.
 

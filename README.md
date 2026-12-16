@@ -41,7 +41,7 @@ sudo bash scripts/setup-lab.sh
 **주의 사항:**
 - SSH가 20022 포트로 재시작되고 root 원격 로그인이 막히며, UFW 기본 정책이 바뀌고 20022/tcp·15034/tcp가 허용된다.
 - `agent-admin` crontab은 통째로 실습 정의로 교체된다. 기존 항목은 남지 않는다.
-- 기존 UFW 허용 규칙은 지우거나 초기화하지 않고 그대로 두며, 추가 허용 규칙이 있으면 경고를 출력한다.
+- 기존 UFW 규칙은 지우거나 초기화하지 않는다. 20022/tcp·15034/tcp 외의 수신 허용, 충돌 또는 판정할 수 없는 규칙이 있으면 구성을 중단한다. 이미 적용한 설정은 자동으로 되돌리지 않는다.
 - 앱은 `agent-admin` 소유로 백그라운드에서 시작되고 로그는 `/var/log/agent-app/agent-app.out`에 남는다.
 - 키 파일은 테스트용 기본값으로 만들거나 `B41_KEY_VALUE`로 바꿀 수 있으며, 키 값은 화면이나 로그에 출력하지 않는다.
 
@@ -111,7 +111,7 @@ firewall: ufw active
 
 ## 검증
 
-아래 로컬 fixture 테스트 9건은 가상 Linux 지표와 도구 응답으로 스크립트 동작을 확인한다. 2026-12-15 `b4-lab`에서 남긴 SSH·방화벽·계정·앱 기동·monitor·cron 실측 증거와 같은 날 래퍼로 새로 만든 `b4-lab-fresh` 재현 검증은 [실습 안내와 증거표](docs/B4-1-verification.md)에 정리한다. `scripts/setup-lab.sh`와 `scripts/create-b4-lab.sh`도 이 새 VM에서 실행해 검증했다.
+아래 명령은 가상 Linux 지표를 쓰는 관제 테스트 9건과 UFW 출력 예시·임시 로그 파일을 쓰는 [구성 테스트](tests/test_setup.py) 9건을 실행한다. 2026-12-15 `b4-lab`과 `b4-lab-fresh`의 [Ubuntu 실측 기록](docs/B4-1-verification.md)은 당시 구성 기준이다. 변경한 방화벽 판정과 로그 준비 절차는 Ubuntu에서 직접 다시 확인해야 한다.
 
 ```sh
 python3 -B -m unittest discover -s tests -q

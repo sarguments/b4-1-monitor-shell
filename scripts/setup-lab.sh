@@ -1,10 +1,10 @@
 #!/bin/bash
-# B4-1 전용 Ubuntu 22.04 실습 환경을 root로 구성한다.
-# 이 스크립트는 전용 실습 VM을 전제로 하며 기존 SSH/방화벽 설정 일부를 변경한다.
+# B4-1 전용 Ubuntu 22.04 실습 VM을 root로 구성한다. 기존 SSH·방화벽 설정 일부를 변경한다
 set -euo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export LC_ALL=C
 
+# 실패 원인을 표준 오류로 알리고 실습 구성을 중단한다
 fail() {
     printf '[ERROR] %s\n' "$*" >&2
     exit 1
@@ -50,6 +50,7 @@ esac
 MONITOR_PROCESS="$APP_MEMBER"
 
 declare -a TMP_FILES=()
+# 설치가 중단된 경우에도 임시 파일만 정리한다
 cleanup_tmp() {
     local tmp
     if (( ${#TMP_FILES[@]} > 0 )); then
@@ -60,8 +61,8 @@ cleanup_tmp() {
 }
 trap cleanup_tmp EXIT
 
-# 패키지와 명령이 모두 준비된 경우에는 apt를 실행하지 않는다.
 declare -a missing_packages=()
+# 패키지가 설치되지 않았거나 명령을 찾을 수 없을 때만 설치 목록에 넣는다
 check_package() {
     local pkg=$1 cmd=$2 status=''
     status=$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)
@@ -96,10 +97,12 @@ command -v visudo >/dev/null 2>&1 || fail 'visudo를 찾을 수 없습니다'
 command -v gpasswd >/dev/null 2>&1 || fail 'gpasswd를 찾을 수 없습니다'
 command -v setsid >/dev/null 2>&1 || fail 'setsid를 찾을 수 없습니다'
 
+# 실습에 필요한 그룹이 없을 때만 생성한다
 ensure_group() {
     getent group "$1" >/dev/null 2>&1 || groupadd "$1"
 }
 
+# 개인 그룹과 홈을 갖는 실습 계정을 준비한다
 ensure_user() {
     local user=$1
     ensure_group "$user"
@@ -108,6 +111,7 @@ ensure_user() {
     fi
 }
 
+# 기존 그룹을 유지한 채 빠진 소속만 추가한다
 ensure_member() {
     local user=$1 group=$2
     if ! id -nG "$user" | tr ' ' '\n' | grep -Fxq -- "$group"; then
@@ -115,6 +119,7 @@ ensure_member() {
     fi
 }
 
+# 테스트 계정에 부여된 불필요한 그룹 소속을 해제한다
 remove_member() {
     local user=$1 group=$2
     if id -nG "$user" | tr ' ' '\n' | grep -Fxq -- "$group"; then
@@ -122,7 +127,7 @@ remove_member() {
     fi
 }
 
-# 계정과 그룹: 비밀번호는 설정하지 않는다.
+# 계정과 그룹: 비밀번호는 설정하지 않는다
 ensure_group "$COMMON_GROUP"
 ensure_group "$CORE_GROUP"
 ensure_user "$ADMIN_USER"
@@ -135,7 +140,7 @@ ensure_member "$DEV_USER" "$CORE_GROUP"
 ensure_member "$TEST_USER" "$COMMON_GROUP"
 remove_member "$TEST_USER" "$CORE_GROUP"
 
-# 홈 디렉터리와 ACL: agent-common은 통과만 가능하고 목록은 볼 수 없다.
+# 홈 디렉터리와 ACL: agent-common은 통과만 가능하고 목록은 볼 수 없다
 mkdir -p "$ADMIN_HOME"
 chown "$ADMIN_USER:$ADMIN_USER" "$ADMIN_HOME"
 chmod 0750 "$ADMIN_HOME"
@@ -153,7 +158,7 @@ chmod 0750 "$AGENT_BIN_DIR"
 chown "$ADMIN_USER:$CORE_GROUP" "$AGENT_LOG_DIR"
 chmod 2770 "$AGENT_LOG_DIR"
 
-# 키 파일은 내용을 출력하지 않고 같은 한 줄 값을 원자적으로 설치한다.
+# 키 파일은 내용을 출력하지 않고 같은 한 줄 값을 원자적으로 설치한다
 write_key_file() {
     local dest=$1 tmp
     tmp=$(mktemp "$AGENT_KEY_DIR/.key.XXXXXX")
@@ -166,7 +171,7 @@ write_key_file() {
 write_key_file "$AGENT_KEY_DIR/secret.key"
 write_key_file "$AGENT_KEY_DIR/t_secret.key"
 
-# ZIP에서 현재 아키텍처의 실행 파일만 추출한다. __MACOSX 항목은 읽지 않는다.
+# ZIP에서 현재 아키텍처의 실행 파일만 추출한다. __MACOSX 항목은 읽지 않는다
 if ! unzip -Z1 "$APP_ZIP" | grep -Fxq -- "$APP_MEMBER"; then
     fail "ZIP에 $APP_MEMBER 항목이 없습니다: $APP_ZIP"
 fi
@@ -187,7 +192,7 @@ chown "$DEV_USER:$CORE_GROUP" "$tmp"
 chmod 0750 "$tmp"
 mv -f -- "$tmp" "$AGENT_BIN_DIR/monitor.sh"
 
-# SSH: 전용 실습 포트와 root 원격 로그인 금지.
+# SSH: 전용 실습 포트와 root 원격 로그인 금지
 install -d -m 0755 -o root -g root /etc/ssh/sshd_config.d
 printf 'Port %s\nPermitRootLogin no\n' "$SSH_PORT" > /etc/ssh/sshd_config.d/10-b4-lab.conf
 chown root:root /etc/ssh/sshd_config.d/10-b4-lab.conf
@@ -205,6 +210,7 @@ systemctl restart ssh.service || fail 'ssh 서비스 restart 실패'
 systemctl is-enabled --quiet ssh.service || fail 'ssh 서비스가 enabled 상태가 아닙니다'
 systemctl is-active --quiet ssh.service || fail 'ssh 서비스가 active 상태가 아닙니다'
 
+# TCP 연결을 기다리는 포트가 있는지 확인한다
 port_is_listening() {
     local port=$1
     ss -H -ltn | awk -v port="$port" '
@@ -212,6 +218,7 @@ port_is_listening() {
         END { exit !found }'
 }
 
+# 제한 시간 안에 지정 포트가 열렸는지 반복 확인한다
 wait_port() {
     local port=$1
     local timeout_seconds=$2
@@ -227,29 +234,65 @@ wait_port() {
 
 wait_port "$SSH_PORT" 10 || fail "sshd가 ${SSH_PORT}/tcp 포트에서 대기하지 않습니다"
 
-# UFW: 전용 실습 기본 정책과 허용 포트만 추가한다. 기존 규칙은 삭제하지 않는다.
+# 영문 상태 표에서 두 포트만 모든 출발지에 열렸는지 확인한다. 규칙은 변경하지 않는다
+validate_ufw_status() {
+    awk -v ssh="$1/tcp" -v app="$2/tcp" '
+        NF == 0 { next }
+        # 열 맞춤용 공백을 하나로 줄여 표 머리글과 규칙을 구분한다
+        { $1 = $1 }
+        !table && $0 == "Status: active" { active++; next }
+        !table && $0 == "Default: deny (incoming), allow (outgoing), deny (routed)" { policy++; next }
+        !table && /^Logging: (off|on( \((low|medium|high|full)\))?)$/ { next }
+        !table && $0 == "New profiles: skip" { next }
+        !table && $0 == "To Action From" { table = 1; next }
+        table == 1 && $0 == "-- ------ ----" { table = 2; next }
+        table != 2 { exit 1 }
+        {
+            sub(/ #.*/, "")
+            # IPv6는 대상과 출발지에 모두 (v6)가 붙어 동작·방향 열이 한 칸 밀린다
+            v6 = ($2 == "(v6)")
+            if (v6) {
+                if (NF != 6 || $6 != "(v6)") exit 1
+                has_v6 = 1
+            } else if (NF != 4) exit 1
+            target = $1
+            action = $(2 + v6)
+            direction = $(3 + v6)
+            source = $(4 + v6)
+            if (target != "Anywhere" && (target !~ /^[1-9][0-9]*\/(tcp|udp)$/ || target + 0 > 65535)) exit 1
+            if (source != "Anywhere" || action !~ /^(ALLOW|DENY|REJECT|LIMIT)$/) exit 1
+            if (direction == "OUT" || direction == "FWD") next
+            if (direction != "IN") exit 1
+
+            # 다른 포트를 막는 규칙은 무관하지만 전체 또는 필수 포트 차단은 충돌이다
+            required = (target == ssh || target == app)
+            if (action == "DENY" || action == "REJECT") {
+                if (required || target == "Anywhere") exit 1
+                next
+            }
+            if (!required || action != "ALLOW") exit 1
+            allowed[target, v6]++
+        }
+        END {
+            if (active != 1 || policy != 1 || table != 2) exit 1
+            if (allowed[ssh, 0] != 1 || allowed[app, 0] != 1) exit 1
+            if (has_v6 && (allowed[ssh, 1] != 1 || allowed[app, 1] != 1)) exit 1
+        }'
+}
+
+# UFW: 전용 실습 기본 정책과 허용 포트만 추가한다. 기존 규칙은 삭제하지 않는다
 ufw default deny incoming >/dev/null
 ufw default allow outgoing >/dev/null
 ufw default deny routed >/dev/null
 ufw allow "$SSH_PORT/tcp" >/dev/null
 ufw allow "$AGENT_PORT/tcp" >/dev/null
 ufw --force enable >/dev/null
-ufw_status=$(ufw status verbose) || fail 'ufw status verbose 실행에 실패했습니다'
-grep -q '^Status: active$' <<< "$ufw_status" || fail 'UFW가 active 상태가 아닙니다'
-grep -Fq 'Default: deny (incoming), allow (outgoing), deny (routed)' <<< "$ufw_status" \
-    || fail 'UFW 기본 정책이 실습 기준과 다릅니다'
-grep -Eq "^${SSH_PORT}/tcp[[:space:]]" <<< "$ufw_status" || fail "UFW에 ${SSH_PORT}/tcp 허용 규칙이 없습니다"
-grep -Eq "^${AGENT_PORT}/tcp[[:space:]]" <<< "$ufw_status" || fail "UFW에 ${AGENT_PORT}/tcp 허용 규칙이 없습니다"
-extras=$(awk '
-    /^--[[:space:]]/ { in_rules = 1; next }
-    in_rules && /ALLOW/ && $1 !~ /^(20022\/tcp|15034\/tcp)$/ { print }
-' <<< "$ufw_status" || true)
-if [[ -n $extras ]]; then
-    printf '[WARN] UFW에 실습 범위 밖 허용 규칙이 있습니다. 기존 규칙은 삭제하지 않았습니다:\n%s\n' "$extras" >&2
-fi
+ufw_status=$(LC_ALL=C ufw status verbose 2>&1) || fail 'ufw status verbose 실행에 실패했습니다'
+validate_ufw_status "$SSH_PORT" "$AGENT_PORT" <<< "$ufw_status" \
+    || fail 'UFW 활성 상태·기본 정책·수신 허용 범위를 확인하지 못했습니다. 기존 규칙은 삭제하지 않았습니다. ufw status verbose 결과를 확인하세요'
 
 # sudoers: monitor.sh를 실행할 수 있는 agent-core 그룹(agent-admin·agent-dev)에게
-# ufw status 한 명령만 비밀번호 없이 허용한다.
+# ufw status 한 명령만 비밀번호 없이 허용한다
 install -d -m 0750 -o root -g root /etc/sudoers.d
 UFW_BIN=$(command -v ufw)
 [[ $UFW_BIN == /* ]] || fail 'ufw 절대 경로를 확인하지 못했습니다'
@@ -276,7 +319,7 @@ if sudo -u "$TEST_USER" -H "$SUDO_BIN" -n "$UFW_BIN" status >/dev/null 2>&1; the
     fail "$TEST_USER에게 ufw status sudo 권한이 있습니다"
 fi
 
-# cron: agent-admin의 crontab은 이 실습 정의로 교체한다(중복/수동 항목 방지).
+# cron: agent-admin의 crontab은 이 실습 정의로 교체한다(중복/수동 항목 방지)
 cron_file=$(mktemp /tmp/b41-crontab.XXXXXX)
 TMP_FILES+=("$cron_file")
 cat > "$cron_file" <<EOF
@@ -304,8 +347,8 @@ touch "$CRON_LOG" "$APP_LOG"
 chown "$ADMIN_USER:$CORE_GROUP" "$CRON_LOG" "$APP_LOG"
 chmod 0660 "$CRON_LOG" "$APP_LOG"
 
-# monitor.sh의 로그·잠금 파일: agent-core 그룹이 함께 쓸 수 있게 0660으로 맞춘다.
-# 이미 있는 파일도 같은 권한으로 맞춘다. 심볼릭 링크는 건드리지 않는다.
+# monitor.sh의 로그·잠금 파일: agent-core 그룹이 함께 쓸 수 있게 0660으로 맞춘다
+# 이미 있는 파일도 같은 권한으로 맞춘다. 심볼릭 링크는 건드리지 않는다
 for f in "$AGENT_LOG_DIR/monitor.log" "$AGENT_LOG_DIR/.monitor.lock"; do
     [[ -e $f || -L $f ]] || install -m 0660 -o "$ADMIN_USER" -g "$CORE_GROUP" /dev/null "$f"
 done
@@ -315,6 +358,7 @@ for f in "$AGENT_LOG_DIR/monitor.log" "$AGENT_LOG_DIR"/monitor.log.{1..9} "$AGEN
     chmod 0660 "$f"
 done
 
+# 후보 프로세스의 실제 실행 파일명이 제공 앱 이름과 같은지 확인한다
 app_is_running() {
     local pid arg
     local -a pids=()
@@ -331,6 +375,7 @@ app_is_running() {
     return 1
 }
 
+# 제한 시간 안에 앱 프로세스와 TCP 대기 포트가 모두 확인되는지 검사한다
 wait_app_ready() {
     local timeout_seconds=$1
     local deadline=$((SECONDS + timeout_seconds))
@@ -343,7 +388,7 @@ wait_app_ready() {
     return 1
 }
 
-# 앱: 이미 실행 중이면 유지하고, 아니면 agent-admin으로 분리 실행한다.
+# 앱: 이미 실행 중이면 유지하고, 아니면 agent-admin으로 분리 실행한다
 if app_is_running; then
     printf '[INFO] Existing %s process kept running\n' "$APP_MEMBER"
 else
@@ -366,7 +411,7 @@ if ! wait_app_ready 15; then
     exit 1
 fi
 
-# 한 번 점검을 실행해 비root sudoers, 방화벽, 앱, 포트가 함께 동작하는지 확인한다.
+# 한 번 점검을 실행해 비root sudoers, 방화벽, 앱, 포트가 함께 동작하는지 확인한다
 if monitor_output=$(sudo -u "$ADMIN_USER" -H env \
     AGENT_HOME="$AGENT_HOME" \
     AGENT_PORT="$AGENT_PORT" \
