@@ -12,7 +12,6 @@ process=${MONITOR_PROCESS:-agent_app.py}
 log_dir=${AGENT_LOG_DIR:-/var/log/agent-app}
 proc_root=${MONITOR_PROC_ROOT:-/proc}
 interval=${MONITOR_SAMPLE_SECONDS:-1}
-limit=${MONITOR_ROTATE_BYTES:-10485760}
 firewall=${MONITOR_FIREWALL:-auto}
 
 # 오류를 표준 오류에 출력하고 점검을 종료 코드 1로 중단한다
@@ -109,37 +108,22 @@ disk_usage() {
         END { if (!found) exit 1 }'
 }
 
-# 기록 전 크기 한도를 확인한다. 한 줄을 더하면 초과할 때 잠금 안에서 로그를 회전한다
+# 잠금 안에서 표본 한 줄을 덧붙인다. 회전은 cron이 같은 잠금을 잡고 실행하는 logrotate가 맡는다
 append_sample() {
     local log="$log_dir/monitor.log" lock="$log_dir/.monitor.lock"
-    local size=0 bytes=$((${#1} + 1)) file i
-    (( bytes <= limit )) || fail 'Sample exceeds MONITOR_ROTATE_BYTES'
     [[ ! -L $lock && ( ! -e $lock || -f $lock ) ]] || fail "Invalid lock: $lock"
-    # 파일 번호 9로 잠금 파일을 열어 둔다. flock -x는 앞선 실행이 잠금을 놓을 때까지 기다린다.
+    # 파일 번호 9로 잠금 파일을 열어 둔다. flock -x는 앞선 실행이나 logrotate가 잠금을 놓을 때까지 기다린다.
     exec 9>>"$lock" || fail "Cannot open lock: $lock"
     flock -x 9 || fail "Cannot acquire lock: $lock"
 
-    # 교체되는 로그가 아닌 별도 파일에 잠금을 걸고, 크기 확인부터 기록까지 보호한다
-    for file in "$log" "$log".{1..9}; do
-        [[ ! -L $file && ( ! -e $file || -f $file ) ]] || fail "Invalid log: $file"
-    done
-    if [[ -f $log ]]; then
-        size=$(wc -c < "$log") || fail "Cannot measure log: $log"
-    fi
-    if (( size + bytes > limit )); then
-        for ((i = 8; i >= 1; i--)); do
-            [[ -f $log.$i ]] || continue
-            mv -f -- "$log.$i" "$log.$((i + 1))" || fail "Cannot rotate $log.$i"
-        done
-        mv -f -- "$log" "$log.1" || fail "Cannot rotate $log"
-    fi
+    # logrotate도 같은 잠금을 잡으므로 기록 도중에 파일이 옮겨지지 않는다. 잠금은 회전으로 이름이 바뀌지 않는 별도 파일에 건다
+    [[ ! -L $log && ( ! -e $log || -f $log ) ]] || fail "Invalid log: $log"
     printf '%s\n' "$1" >> "$log" || fail "Cannot append to $log"
 }
 
 [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || fail 'Invalid AGENT_PORT'
 [[ $process =~ ^[[:alnum:]_.-]+$ ]] || fail 'MONITOR_PROCESS must be a filename'
 [[ $interval =~ ^([0-9]*[.])?[0-9]+$ ]] || fail 'Invalid MONITOR_SAMPLE_SECONDS'
-[[ $limit =~ ^[1-9][0-9]{0,17}$ ]] || fail 'Invalid MONITOR_ROTATE_BYTES'
 case $firewall in
     auto) backends=(ufw firewalld) ;;
     ufw|firewalld) backends=("$firewall") ;;

@@ -33,6 +33,7 @@ REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd -P)
 SETUP_SOURCE="$REPO_ROOT/scripts/setup-lab.sh"
 MONITOR_SOURCE="$REPO_ROOT/bin/monitor.sh"
 APP_ZIP="$REPO_ROOT/attachments/agent-app.zip"
+LOGROTATE_SOURCE="$REPO_ROOT/config/logrotate.conf"
 
 DEFAULT_MACHINE=b4-lab-repro
 MACHINE=${1:-$DEFAULT_MACHINE}
@@ -44,6 +45,7 @@ command -v base64 >/dev/null 2>&1 || fail 'base64를 찾을 수 없습니다'
 [[ -f $SETUP_SOURCE ]] || fail "설치 스크립트를 찾을 수 없습니다: $SETUP_SOURCE"
 [[ -f $MONITOR_SOURCE ]] || fail "모니터 스크립트를 찾을 수 없습니다: $MONITOR_SOURCE"
 [[ -f $APP_ZIP ]] || fail "앱 ZIP을 찾을 수 없습니다: $APP_ZIP"
+[[ -f $LOGROTATE_SOURCE ]] || fail "logrotate 설정을 찾을 수 없습니다: $LOGROTATE_SOURCE"
 
 existing_machines=$(orbctl list -q) || fail 'orbctl list 실행에 실패했습니다 (OrbStack 상태를 확인하세요)'
 if grep -Fxq -- "$MACHINE" <<< "$existing_machines"; then
@@ -80,7 +82,7 @@ os_release=$(orbctl run -m "$MACHINE" bash -c '. /etc/os-release && printf "%s:%
 [[ $os_release == ubuntu:22.04 ]] \
     || fail "예상한 Ubuntu 22.04가 아닙니다: ${os_release:-unknown}"
 
-orbctl run -m "$MACHINE" mkdir -p /tmp/b41/scripts /tmp/b41/bin /tmp/b41/attachments \
+orbctl run -m "$MACHINE" mkdir -p /tmp/b41/scripts /tmp/b41/bin /tmp/b41/attachments /tmp/b41/config \
     || fail '게스트 임시 디렉터리를 만들지 못했습니다'
 
 upload_file() {
@@ -93,6 +95,7 @@ upload_file() {
 
 upload_file "$SETUP_SOURCE" /tmp/b41/scripts/setup-lab.sh
 upload_file "$MONITOR_SOURCE" /tmp/b41/bin/monitor.sh
+upload_file "$LOGROTATE_SOURCE" /tmp/b41/config/logrotate.conf
 upload_file "$APP_ZIP" /tmp/b41/attachments/agent-app.zip
 
 printf '[INFO] Running setup-lab.sh as root on %s\n' "$MACHINE"

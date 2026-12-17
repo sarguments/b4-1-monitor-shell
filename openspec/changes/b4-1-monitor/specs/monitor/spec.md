@@ -7,15 +7,15 @@ The Bash monitor SHALL check the agent_app.py process and TCP 15034 LISTEN; eith
 - **THEN** the command exits 1 without adding a healthy sample.
 
 ### Requirement: Resource warnings and bounded log
-The monitor SHALL calculate CPU across two counters sampled from /proc/stat, memory from MemTotal and MemAvailable, and percent used on root from df. It SHALL warn above 20% CPU, 10% memory or 80% disk, print the measurements and append the required timestamped sample to monitor.log using serialization and bounded numbered rotation. Measurement or write failure SHALL be explicit, not silently invent a healthy sample.
+The monitor SHALL calculate CPU across two counters sampled from /proc/stat, memory from MemTotal and MemAvailable, and percent used on root from df. It SHALL warn above 20% CPU, 10% memory or 80% disk, print the measurements and append the required timestamped sample to monitor.log under a shared lock. Rotation SHALL be done by logrotate, run every minute by the agent-admin cron under the same lock. Measurement or write failure SHALL be explicit, not silently invent a healthy sample.
 
 #### Scenario: Resource threshold exceeded
 - **WHEN** the target is healthy and a resource exceeds its threshold
 - **THEN** the command emits WARNING and still appends a sample.
 
 #### Scenario: Retention limit
-- **WHEN** adding a sample would exceed the log capacity
-- **THEN** rotate and retain at most ten files total including active.
+- **WHEN** monitor.log reaches 10 MiB at the next logrotate run
+- **THEN** rotate it to monitor.log.1 and retain at most ten files total including active.
 
 ### Requirement: Lab firewall verification
 The Bash setup SHALL require an active UFW with deny incoming, allow outgoing and deny routed defaults. In the English verbose rule table, each required TCP port (20022 and 15034) SHALL have exactly one unrestricted ALLOW IN from Anywhere for IPv4 and, when shown, IPv6. The setup SHALL NOT remove existing rules.

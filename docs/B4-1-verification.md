@@ -13,8 +13,9 @@ OrbStack 실습 VM 목록:
 | 계정·그룹 | `agent-admin` uid=1000(그룹 `agent-admin`·`agent-common`·`agent-core`), `agent-dev` uid=1001(그룹 `agent-dev`·`agent-common`·`agent-core`), `agent-test` uid=1002(그룹 `agent-test`·`agent-common`). `agent-common`에는 세 계정 모두, `agent-core`에는 `agent-admin`·`agent-dev`만 소속 | 실측 완료 |
 | 파일·디렉터리 | `/home/agent-admin/agent-app`은 `agent-admin:agent-common` 0750, `upload_files`는 `agent-admin:agent-common` 2770, `api_keys`는 `agent-admin:agent-core` 2770, `bin`은 `agent-dev:agent-core` 0750, `/var/log/agent-app`은 `agent-admin:agent-core` 2770. `/home/agent-admin`에는 ACL `group:agent-common:--x`(통과 전용, mask `r-x`). 세 계정 모두 `upload_files`에 파일 생성 가능, `agent-admin`·`agent-dev`는 `/var/log/agent-app` 쓰기 가능, `agent-test`는 `api_keys`와 `/var/log/agent-app` 접근 시 `Permission denied`. `api_keys` 아래에는 `secret.key`와 `t_secret.key`가 모두 있다. 제공 바이너리가 읽는 `secret.key`는 `agent-admin:agent-core` 0660(내용은 기록하지 않음)이며, `t_secret.key`는 원래 과제 문구에 적힌 이름이다. `monitor.log`·`.monitor.lock`은 `agent-core` 그룹 쓰기가 가능한 0660이며, `agent-admin`·`agent-dev` 모두 `monitor.sh`로 기록할 수 있다(아래 [로그 파일 권한](#로그-파일-권한) 참고) | 실측 완료 |
 | 제공 앱 | `/home/agent-admin/agent-app/bin/agent-app-linux-x86`는 `agent-admin:agent-core` 0750. `agent-admin`으로 `AGENT_HOME=/home/agent-admin/agent-app`, `AGENT_PORT=15034`, `AGENT_UPLOAD_DIR=/home/agent-admin/agent-app/upload_files`, `AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys`, `AGENT_LOG_DIR=/var/log/agent-app` 설정 후 실행. Boot Sequence `[1/5]`~`[5/5]` 모두 `[OK]`, `All Boot Checks Passed!`, `Agent READY`, `0.0.0.0:15034` 리슨 확인. 실습 종료 시점에도 PID 3840/3845로 실행 중 | 실측 완료 |
-| monitor.sh | `agent-dev:agent-core` 0750으로 설치. 비root 실행은 `sudo -n ufw status`를 쓰며, `/etc/sudoers.d/agent-monitor`(root:root 0440)에 `%agent-core ALL=(root) NOPASSWD: /usr/sbin/ufw status` 한 줄만 두고 `visudo -cf` 통과. `agent-admin`·`agent-dev`는 해당 명령만 허용되고 `sudo -n /usr/bin/id`는 거부되며, `agent-test`는 둘 다 거부됨. `agent-admin`과 `agent-dev` 수동 실행 모두 프로세스 OK, 포트 OK, `firewall: ufw active`, 표본 한 줄 추가, 종료 코드 0. `agent-test`는 실행 자체가 `Permission denied`(종료 코드 126). 아래 실패·경고·회전 검증은 통제된 실험으로 별도 확인 | 실측 완료 |
+| monitor.sh | `agent-dev:agent-core` 0750으로 설치. 비root 실행은 `sudo -n ufw status`를 쓰며, `/etc/sudoers.d/agent-monitor`(root:root 0440)에 `%agent-core ALL=(root) NOPASSWD: /usr/sbin/ufw status` 한 줄만 두고 `visudo -cf` 통과. `agent-admin`·`agent-dev`는 해당 명령만 허용되고 `sudo -n /usr/bin/id`는 거부되며, `agent-test`는 둘 다 거부됨. `agent-admin`과 `agent-dev` 수동 실행 모두 프로세스 OK, 포트 OK, `firewall: ufw active`, 표본 한 줄 추가, 종료 코드 0. `agent-test`는 실행 자체가 `Permission denied`(종료 코드 126). 아래 실패·경고 검증은 통제된 실험으로 별도 확인 | 실측 완료 |
 | cron | `agent-admin` crontab에 `SHELL=/bin/bash`, 명시적 `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, `AGENT_HOME`, `AGENT_PORT=15034`, `AGENT_LOG_DIR=/var/log/agent-app`, `MONITOR_PROCESS=agent-app-linux-x86`, `* * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/cron-monitor.out 2>&1` 등록. 로그 줄 수가 2026-12-15 21:14:02 KST에 1→2로 증가. 22:36:02 KST 자동 실행에서도 프로세스 OK, 포트 OK, `firewall: ufw active`, 표본 한 줄 기록 확인 | 실측 완료 |
+| 로그 회전 | 2026-12-17 `b4-lab-849779a`. `/etc/agent-app/logrotate.conf`(root:root 0644)에 `size 10M`, `rotate 9`, `create 0660 agent-admin agent-core`. `agent-admin` crontab의 `flock /var/log/agent-app/.monitor.lock logrotate ...`가 16:15:01 KST에 자동 실행되어 syslog에 `CMD`가 남고 상태 파일이 생김. 실제 설정 사본으로 10,485,760바이트에서 회전, 12번 더 회전해도 `monitor.log`와 `.1`~`.9`의 10개 유지, 모두 0660 `agent-admin:agent-core`. 자세한 내용은 [logrotate 전환 검증](#logrotate-전환-검증-2026-12-17) | 실측 완료 |
 
 키 파일은 내용이나 계정 자격 증명을 증거에 넣지 않는다. 2026-12-15에는 맥에서 관제 테스트 9건도 통과했다. 설정에 쓴 명령은 [설정 명령 기록](#설정-명령-기록)에, 각 요구의 설정 파일과 확인 명령 출력은 [실제 설정과 확인 명령](#실제-설정과-확인-명령)에 옮겼다. 일부만 옮긴 출력은 해당 위치에 따로 표시했다.
 
@@ -208,6 +209,41 @@ To                         Action      From
 
 `b4-lab-849779a` VM은 점검용으로 실행 상태를 유지한다.
 
+### logrotate 전환 검증 (2026-12-17)
+
+로그 회전을 `monitor.sh` 안의 코드에서 logrotate로 옮긴 뒤, 같은 `b4-lab-849779a`에 바뀐 `setup-lab.sh`, `monitor.sh`, `config/logrotate.conf`를 올려 setup을 다시 실행했다. 올린 세 파일의 SHA-256이 맥의 파일과 같았고, setup은 종료 코드 0으로 끝났다.
+
+```text
+[OK] B4-1 lab environment is ready
+  - cron: agent-admin, every minute (monitor.sh, logrotate)
+  - logrotate: /etc/agent-app/logrotate.conf, size 10M, rotate 9
+  - monitor: exit 0, firewall: ufw active
+```
+
+**1. 설치 상태.** `/etc/agent-app`은 `root:root 755`, `/etc/agent-app/logrotate.conf`는 `root:root 644`다. `agent-admin`은 설정을 읽어 실행만 하고 고칠 수 없다. `/etc/logrotate.d`에는 agent 관련 파일을 두지 않았다.
+
+**2. 10 MiB 경계.** 실제 설정에서 경로만 임시 폴더(`agent-admin:agent-core` 2770)로 바꾼 사본을 만들고, `agent-admin` 계정으로 cron과 같은 `flock` 명령을 실행했다.
+
+```text
+10485760 바이트 후: 2개 파일
+10485761 바이트 후: 2개 파일, .1 크기 10485760, 새 파일 1 660 agent-admin:agent-core
+12번 더 회전 후: monitor.log monitor.log.1 monitor.log.2 monitor.log.3 monitor.log.4 monitor.log.5 monitor.log.6 monitor.log.7 monitor.log.8 monitor.log.9
+     10 660 agent-admin:agent-core
+```
+
+정확히 10,485,760바이트가 되자 회전했고, 새 파일에 1바이트를 더한 두 번째 실행에서는 회전하지 않았다. 그 뒤 12번을 더 회전시켜도 파일은 10개로 유지됐다. 확인 후 임시 폴더는 지웠다.
+
+**3. 실제 경로와 cron.** 16:14:33 KST에 `/var/log/agent-app/monitor.log`(15,624바이트)를 `logrotate -f`로 한 번 강제 회전했다. 종료 코드 0이었다. 기존 `monitor.log`는 `monitor.log.1`로, 기존 `.1`은 `.2`로 밀렸고, 새 `monitor.log`는 0660 `agent-admin:agent-core`로 만들어졌다. 다음 분에는 cron이 두 명령을 모두 실행했다.
+
+```text
+Dec 17 16:15:01 b4-lab-849779a CRON[3939]: (agent-admin) CMD (flock /var/log/agent-app/.monitor.lock logrotate -s /var/log/agent-app/.logrotate.state /etc/agent-app/logrotate.conf >> /var/log/agent-app/cron-monitor.out 2
+Dec 17 16:15:01 b4-lab-849779a CRON[3940]: (agent-admin) CMD (/home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/cron-monitor.out 2>&1)
+```
+
+16:15:01에 상태 파일 `.logrotate.state`가 생겼고, 16:15:02에 새 `monitor.log`에 `[2026-12-17 16:15:02] PID:3768 CPU:4.64% MEM:6.17% DISK_USED:2%`가 기록됐다. `cron-monitor.out`에 logrotate 오류는 없었다. 이어 `agent-dev`로 직접 실행한 `monitor.sh`도 종료 코드 0으로 같은 파일에 기록했다.
+
+**4. 함께 고친 점.** 처음 실행에서 `[ERROR] ZIP에 agent-app-linux-x86 항목이 없습니다`가 나왔다. ZIP의 SHA-256은 맥과 같았고 항목도 들어 있었다. `unzip -Z1 ... | grep -Fxq`에서 `grep -q`가 찾자마자 끝나면 `unzip`이 출력 도중 끊기고, `pipefail`이 이를 실패로 판정할 수 있다. 같은 명령만 따로 6번 돌렸을 때는 모두 성공했다. 항상이 아니라 가끔 생기는 문제다. `grep`이 끝까지 읽도록 `-q` 대신 `>/dev/null`로 바꾼 뒤 setup이 통과했다.
+
 ## 설정 명령 기록
 
 아래는 [`scripts/setup-lab.sh`](../scripts/setup-lab.sh)가 root로 실행하는 설정 명령을 실제 값으로 풀어 옮긴 것이다. 스크립트는 같은 명령에 이미 있는지 확인하는 조건과 결과 검증을 덧붙여 반복 실행해도 중복이 생기지 않게 한다. `b4-lab-fresh`는 이 스크립트로 구성했다. x86-64 게스트 기준이며 ARM64에서는 실행 파일 이름만 `agent-app-linux-arm64`로 바뀐다.
@@ -355,9 +391,21 @@ sudo -u agent-admin -H env \
 
 `AGENT_KEY_PATH`를 원문의 `t_secret.key` 파일 경로가 아니라 `api_keys` 디렉터리로 둔 이유는 아래 [교육장 실행 파일 선택](#교육장-실행-파일-선택)에 적었다.
 
+### logrotate 설정 설치
+
+저장소의 [`config/logrotate.conf`](../config/logrotate.conf)를 root만 고칠 수 있는 위치에 둔다. 실행은 아래 cron이 `agent-admin`으로 맡는다.
+
+```bash
+install -d -m 0755 -o root -g root /etc/agent-app
+install -m 0644 -o root -g root config/logrotate.conf /etc/agent-app/logrotate.conf
+sudo -u agent-admin -H logrotate -d -s /var/log/agent-app/.logrotate.state /etc/agent-app/logrotate.conf
+```
+
+마지막 줄은 `-d`(파일을 실제로 옮기지 않고 할 일만 보여 줌)로 `agent-admin`이 설정을 읽을 수 있는지 확인한다.
+
 ### cron 등록
 
-`agent-admin`의 crontab을 아래 내용으로 등록한다.
+`agent-admin`의 crontab을 아래 내용으로 등록한다. 둘째 줄이 logrotate다.
 
 ```bash
 crontab -u agent-admin - <<'EOF'
@@ -368,6 +416,7 @@ AGENT_PORT=15034
 AGENT_LOG_DIR=/var/log/agent-app
 MONITOR_PROCESS=agent-app-linux-x86
 * * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/cron-monitor.out 2>&1
+* * * * * flock /var/log/agent-app/.monitor.lock logrotate -s /var/log/agent-app/.logrotate.state /etc/agent-app/logrotate.conf >> /var/log/agent-app/cron-monitor.out 2>&1
 EOF
 systemctl enable cron.service
 systemctl start cron.service
@@ -479,7 +528,7 @@ $ ls -la /var/log/agent-app        # 해당 줄만
 
 `agent-test`로 실행하면 `monitor.sh` 자체를 실행할 수 없다(`Permission denied`, 종료 코드 126).
 
-두 계정이 번갈아 로그를 회전하는 경우도 확인했다. 임시 디렉터리(`agent-admin:agent-core` 2770)에서 `MONITOR_ROTATE_BYTES=100`으로 두고 `agent-admin` → `agent-dev` → `agent-admin` 순으로 실행했다. 세 번 모두 종료 코드 0이었고, 회전된 파일까지 모두 0660으로 남았다. 확인한 뒤 임시 디렉터리는 지웠다.
+회전은 2026-12-17부터 logrotate가 맡는다. 회전 뒤 새 파일에 `agent-admin`(cron)과 `agent-dev`(직접 실행)가 모두 기록하는 것은 [logrotate 전환 검증](#logrotate-전환-검증-2026-12-17)에서 확인했다.
 
 ```text
 -rw-rw---- 1 agent-admin agent-core   0 Dec 15 22:34 .monitor.lock
@@ -555,7 +604,7 @@ firewall: ufw active
 
 ### cron
 
-`sudo crontab -l -u agent-admin`:
+`sudo crontab -l -u agent-admin`(2026-12-17 logrotate 줄을 넣은 뒤):
 
 ```text
 SHELL=/bin/bash
@@ -565,7 +614,10 @@ AGENT_PORT=15034
 AGENT_LOG_DIR=/var/log/agent-app
 MONITOR_PROCESS=agent-app-linux-x86
 * * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/cron-monitor.out 2>&1
+* * * * * flock /var/log/agent-app/.monitor.lock logrotate -s /var/log/agent-app/.logrotate.state /etc/agent-app/logrotate.conf >> /var/log/agent-app/cron-monitor.out 2>&1
 ```
+
+아래 `cron-monitor.out`과 줄 수 기록은 2026-12-15 `b4-lab`에서 logrotate 줄을 넣기 전에 확인한 것이다.
 
 최근 `cron-monitor.out`(22:36:02 자동 실행):
 
@@ -590,7 +642,7 @@ firewall: ufw active
 
 ### 통제 실험과 실패·경고 경로
 
-아래 결과는 실패·경고·회전 경로를 보려고 일부러 만든 조건에서 확인했다. 임시 로그 디렉터리와 가짜 `meminfo`/`df`/`ufw` 응답을 사용한 실험은 임시 디렉터리에서 실행하고 정리했다. 운영 로그에는 실제 랩 표본만 남겼다.
+아래 결과는 실패·경고 경로를 보려고 일부러 만든 조건에서 확인했다. 임시 로그 디렉터리와 가짜 `meminfo`/`df`/`ufw` 응답을 사용한 실험은 임시 디렉터리에서 실행하고 정리했다. 운영 로그에는 실제 랩 표본만 남겼다.
 
 - 앱을 일부러 멈춘 상태: `[ERROR] Cannot find process: agent-app-linux-x86`, 종료 코드 1, 새 로그 없음.
 - 더미 프로세스만 띄워 프로세스 검사만 통과시키고 포트를 닫아 둔 상태: `[ERROR] Cannot verify TCP LISTEN on port 15034`, 종료 코드 1, 새 로그 없음.
@@ -599,7 +651,6 @@ firewall: ufw active
 - 합성 `meminfo`를 사용한 상태: `[WARNING] MEM 50.00% > 10%`, 종료 코드 0.
 - 가짜 `df`를 사용한 상태: `[WARNING] DISK 81% > 80%`, 종료 코드 0.
 - 가짜 `ufw`가 `Status: inactive`를 반환하게 한 상태: `[WARNING] firewall: ufw=inactive`, 종료 코드 0.
-- 격리 테스트 로그 디렉터리에서 기본 10 MiB 임계값을 넘긴 상태: `monitor.log`를 `monitor.log.1`로 회전하고 새 `monitor.log`를 만들었다. 종료 코드 0.
 
 ## 설계 결정
 
@@ -617,7 +668,7 @@ firewall: ufw active
 
 ### 로그 기록과 회전을 하나의 잠금으로 묶는다
 
-cron 실행과 수동 실행이 겹치면 두 실행이 동시에 로그를 회전하거나 같은 줄을 덮어쓸 수 있다. 별도 잠금 파일 `.monitor.lock`에 `flock -x`를 걸고, 그 안에서 크기 확인·회전·기록을 한 번에 처리한다. 잠금을 로그 파일이 아닌 별도 파일에 거는 이유는 회전으로 `monitor.log`가 `monitor.log.1`로 바뀌어도 같은 대상을 잠그기 위해서다.
+cron 실행과 수동 실행, logrotate가 겹치면 한 줄을 쓰는 도중에 파일이 옮겨질 수 있다. 그래서 `monitor.sh`는 별도 잠금 파일 `.monitor.lock`에 `flock -x`를 건 채로 기록하고, cron도 같은 파일을 `flock`으로 잡은 뒤 logrotate를 실행한다. 잠금을 로그 파일이 아닌 별도 파일에 거는 이유는 회전으로 `monitor.log`가 `monitor.log.1`로 바뀌어도 같은 대상을 잠그기 위해서다. logrotate는 root가 아닌 `agent-admin`으로 실행한다. 그룹이 쓸 수 있는 로그 폴더에서 root로 파일을 옮기면, 그룹 구성원이 심어 둔 링크를 root 권한으로 따라갈 위험이 있기 때문이다.
 
 ### 로그·잠금 파일은 그룹이 함께 쓴다
 
@@ -633,9 +684,10 @@ cron은 `agent-admin`으로, 수동 점검은 작성자 `agent-dev`로 실행한
 
 ## 운영 참고
 
-- **SSH와 최소 권한:** SSH를 20022로 옮기면 기본 포트를 향한 무작위 접속 시도가 줄지만 인증이 강해지는 건 아니다. Root 원격 로그인을 막고 일반 계정으로 접속한 뒤 필요한 작업에만 권한을 높인다. 공용 업로드 영역과 키·로그 영역을 분리하면 공용 그룹 구성원도 키와 로그에 접근하지 못한다. 허용과 거부는 실습 계정으로 직접 확인했다.
+- **SSH와 최소 권한:** SSH를 20022로 옮기면 기본 포트를 향한 무작위 접속 시도가 줄지만 인증이 강해지는 건 아니다. Root 원격 로그인을 막고 일반 계정으로 접속한 뒤 필요한 작업에만 권한을 높인다.
+- **무차별 대입 공격(브루트포스):** 계정 이름과 비밀번호를 자동으로 바꿔 가며 계속 넣어 보는 공격이다. 인터넷의 자동 스캐너는 대부분 22번 포트만 두드리므로 20022로 옮기면 이런 시도가 크게 준다. 하지만 포트 스캔 한 번이면 20022도 드러나고, 찾아낸 공격자는 똑같이 비밀번호를 대입할 수 있다. 포트 변경은 시도 횟수를 줄일 뿐 막지는 못한다. root 차단은 대입할 대상을 줄인다. root는 모든 리눅스에 있는 이름이라 공격자가 비밀번호만 맞히면 되고, 맞히는 순간 서버 전체 권한을 얻는다. root를 막으면 공격자는 일반 계정 이름부터 알아내야 하고, 뚫려도 그 계정 권한까지만 얻는다. 이 실습 VM은 `sshd -T` 기준 `passwordauthentication yes`, `maxauthtries 6`이라 비밀번호 대입 자체는 아직 가능하다. 실제 서버라면 비밀번호 로그인을 끄고 키 인증만 허용하거나, fail2ban처럼 실패가 반복되는 주소를 일정 시간 차단하는 도구를 더한다. 공용 업로드 영역과 키·로그 영역을 분리하면 공용 그룹 구성원도 키와 로그에 접근하지 못한다. 허용과 거부는 실습 계정으로 직접 확인했다.
 - **프로세스는 있는데 포트가 안 열릴 때:** 앱 시작 로그에서 오류가 먼저 나왔는지 보고, 앱의 설정 포트와 리슨 주소를 `ss -ltn` 결과와 비교한다. 루프백 주소에만 묶였는지, 같은 포트를 다른 프로세스가 쓰는지, 앱 초기화가 끝났는지를 구분한다. 서버 안에서 리슨이 확인된 뒤 외부 접속만 실패하면 방화벽과 접속 경로를 점검한다. 방화벽은 보통 로컬 리슨 자체가 아니라 외부 연결을 막는다.
-- **로그 추가와 보존:** `>`는 대상 파일의 기존 내용을 지우고 쓰지만, `>>`는 마지막에 이어 쓴다. 정상 기록에는 `>>`를 사용한다. 공간이 급하면 우선 별도 보존본을 확보한 뒤 보존 기간이 지난 회전본부터 정리한다. 기록 중인 파일을 직접 삭제하지 않는다. 이후 스크립트의 파일 크기 제한과 회전을 유지하고, `df -h`와 로그 개수·최근 시각을 주기적으로 확인한다.
+- **로그 추가와 보존:** `>`는 대상 파일의 기존 내용을 지우고 쓰지만, `>>`는 마지막에 이어 쓴다. 정상 기록에는 `>>`를 사용한다. 공간이 급하면 우선 별도 보존본을 확보한 뒤 보존 기간이 지난 회전본부터 정리한다. 기록 중인 파일을 직접 삭제하지 않는다. 이후 logrotate 설정의 크기 제한과 보존 개수를 유지하고, `df -h`와 로그 개수·최근 시각을 주기적으로 확인한다.
 - **다른 서비스에 적용할 때:** 웹서버라면 실제 실행 파일명(`MONITOR_PROCESS`), 리슨 포트(`AGENT_PORT`), 별도 로그 경로(`AGENT_LOG_DIR`)를 먼저 정한다. 리슨은 응답 성공과 다르므로 HTTP 응답 검사는 별도로 설계한다. CPU·메모리·디스크 임계값은 현재 코드에 고정되어 있어 환경변수만으로 바뀌지 않는다. 서비스에 맞춰 변경한다면 정상 부하를 먼저 관찰하고 경계 조건을 다시 테스트한다.
 
 ## 교육장 실행 파일 선택

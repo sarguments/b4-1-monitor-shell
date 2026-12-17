@@ -14,11 +14,13 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd -P)
 MONITOR_SOURCE="$REPO_ROOT/bin/monitor.sh"
 APP_ZIP="$REPO_ROOT/attachments/agent-app.zip"
+LOGROTATE_SOURCE="$REPO_ROOT/config/logrotate.conf"
 
 [[ ${EUID} -eq 0 ]] || fail '이 스크립트는 root로 실행해야 합니다'
 command -v apt-get >/dev/null 2>&1 || fail 'apt-get을 찾을 수 없습니다 (Ubuntu 22.04 전용)'
 [[ -f $MONITOR_SOURCE ]] || fail "모니터 스크립트를 찾을 수 없습니다: $MONITOR_SOURCE"
 [[ -f $APP_ZIP ]] || fail "앱 ZIP을 찾을 수 없습니다: $APP_ZIP"
+[[ -f $LOGROTATE_SOURCE ]] || fail "logrotate 설정을 찾을 수 없습니다: $LOGROTATE_SOURCE"
 
 ADMIN_USER=agent-admin
 DEV_USER=agent-dev
@@ -35,6 +37,9 @@ AGENT_PORT=15034
 SSH_PORT=20022
 CRON_LOG="$AGENT_LOG_DIR/cron-monitor.out"
 APP_LOG="$AGENT_LOG_DIR/agent-app.out"
+LOCK_FILE="$AGENT_LOG_DIR/.monitor.lock"
+LOGROTATE_CONF=/etc/agent-app/logrotate.conf
+LOGROTATE_STATE="$AGENT_LOG_DIR/.logrotate.state"
 
 DEFAULT_KEY_VALUE='agent_api_key_test'
 KEY_VALUE=${B41_KEY_VALUE:-$DEFAULT_KEY_VALUE}
@@ -74,6 +79,7 @@ check_package openssh-server sshd
 check_package ufw ufw
 check_package acl setfacl
 check_package cron crontab
+check_package logrotate logrotate
 check_package unzip unzip
 check_package sudo sudo
 check_package util-linux flock
@@ -172,7 +178,8 @@ write_key_file "$AGENT_KEY_DIR/secret.key"
 write_key_file "$AGENT_KEY_DIR/t_secret.key"
 
 # ZIP에서 현재 아키텍처의 실행 파일만 추출한다. __MACOSX 항목은 읽지 않는다
-if ! unzip -Z1 "$APP_ZIP" | grep -Fxq -- "$APP_MEMBER"; then
+# grep -q는 찾자마자 끝나므로, 출력 중이던 unzip이 SIGPIPE로 실패할 수 있다. pipefail에서 오판하지 않게 끝까지 읽는다
+if ! unzip -Z1 "$APP_ZIP" | grep -Fx -- "$APP_MEMBER" >/dev/null; then
     fail "ZIP에 $APP_MEMBER 항목이 없습니다: $APP_ZIP"
 fi
 tmp=$(mktemp "$AGENT_BIN_DIR/.agent-app.XXXXXX")
@@ -319,6 +326,13 @@ if sudo -u "$TEST_USER" -H "$SUDO_BIN" -n "$UFW_BIN" status >/dev/null 2>&1; the
     fail "$TEST_USER에게 ufw status sudo 권한이 있습니다"
 fi
 
+# logrotate: 설정은 root만 고칠 수 있게 두고, 실행은 agent-admin cron이 맡는다
+# /etc/logrotate.d에 두지 않는 이유: 시스템 logrotate는 하루 한 번 잠금 없이 돌기 때문이다
+install -d -m 0755 -o root -g root "${LOGROTATE_CONF%/*}"
+install -m 0644 -o root -g root "$LOGROTATE_SOURCE" "$LOGROTATE_CONF"
+sudo -u "$ADMIN_USER" -H logrotate -d -s "$LOGROTATE_STATE" "$LOGROTATE_CONF" >/dev/null 2>&1 \
+    || fail "agent-admin으로 logrotate 설정 점검에 실패했습니다: $LOGROTATE_CONF"
+
 # cron: agent-admin의 crontab은 이 실습 정의로 교체한다(중복/수동 항목 방지)
 cron_file=$(mktemp /tmp/b41-crontab.XXXXXX)
 TMP_FILES+=("$cron_file")
@@ -330,6 +344,7 @@ AGENT_PORT=$AGENT_PORT
 AGENT_LOG_DIR=$AGENT_LOG_DIR
 MONITOR_PROCESS=$MONITOR_PROCESS
 * * * * * $AGENT_HOME/bin/monitor.sh >> $CRON_LOG 2>&1
+* * * * * flock $LOCK_FILE logrotate -s $LOGROTATE_STATE $LOGROTATE_CONF >> $CRON_LOG 2>&1
 EOF
 chown "$ADMIN_USER:$ADMIN_USER" "$cron_file"
 chmod 0600 "$cron_file"
@@ -437,5 +452,6 @@ printf '  - app binary: %s (%s, port %s)\n' "$AGENT_BIN_DIR/$APP_MEMBER" "$APP_M
 printf '  - ssh: port %s, PermitRootLogin no\n' "$SSH_PORT"
 printf '  - ufw: active, allowed %s/tcp and %s/tcp\n' "$SSH_PORT" "$AGENT_PORT"
 printf '  - sudoers: /etc/sudoers.d/agent-monitor -> %s status\n' "$UFW_BIN"
-printf '  - cron: %s, every minute\n' "$ADMIN_USER"
+printf '  - cron: %s, every minute (monitor.sh, logrotate)\n' "$ADMIN_USER"
+printf '  - logrotate: %s, size 10M, rotate 9\n' "$LOGROTATE_CONF"
 printf '  - monitor: exit 0, firewall: ufw active\n'

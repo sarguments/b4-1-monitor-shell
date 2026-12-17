@@ -4,13 +4,14 @@
 
 **시작점:** [`bin/monitor.sh`](bin/monitor.sh)는 Linux에서 한 번 점검하고 종료한다. 실행 전에 아래 [실행 환경 확인](#실행-환경-확인)부터 본다.
 
-**검증 상태:** 테스트 18건(관제 9건, 구성 9건)이 `python3 -B -m unittest discover -s tests -q`로 통과한다. Ubuntu 22.04.5 LTS x86_64 격리 VM에서 세 번 실측했다. 2026-12-15 `b4-lab`에서는 SSH(20022 포트, root 로그인 거부), UFW 방화벽(활성, 20022/15034만 허용), 계정·그룹·ACL(파일마다 사용자·그룹별 권한을 따로 주는 기능) 접근 제어, 제공 앱 부팅과 15034 포트 대기, `monitor.sh` 정상/실패/경고/회전, `agent-admin` cron 매분 실행을 확인했다. 같은 날 래퍼로 새로 만든 `b4-lab-fresh`에서도 같은 항목을 재현했다. 2026-12-16에는 방화벽 판정과 로그 준비 절차를 바꾼 `849779a`를 새 VM `b4-lab-849779a`에서 다시 구성해, 재실행 시 기존 로그 보존과 범위 밖 UFW 규칙이 있을 때의 중단까지 확인했다. 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 있다.
+**검증 상태:** 테스트 20건(관제 9건, 구성 11건)이 `python3 -B -m unittest discover -s tests -q`로 통과한다. Ubuntu 22.04.5 LTS x86_64 격리 VM에서 세 번 실측했다. 2026-12-15 `b4-lab`에서는 SSH(20022 포트, root 로그인 거부), UFW 방화벽(활성, 20022/15034만 허용), 계정·그룹·ACL(파일마다 사용자·그룹별 권한을 따로 주는 기능) 접근 제어, 제공 앱 부팅과 15034 포트 대기, `monitor.sh` 정상/실패/경고, `agent-admin` cron 매분 실행을 확인했다. 같은 날 래퍼로 새로 만든 `b4-lab-fresh`에서도 같은 항목을 재현했다. 2026-12-16에는 방화벽 판정과 로그 준비 절차를 바꾼 `849779a`를 새 VM `b4-lab-849779a`에서 다시 구성해, 재실행 시 기존 로그 보존과 범위 밖 UFW 규칙이 있을 때의 중단까지 확인했다. 2026-12-17에는 같은 VM에서 로그 회전을 logrotate로 바꾼 구성을 다시 적용해, 10 MiB 경계 회전과 10개 유지, cron 자동 실행을 확인했다. 증거는 [실습 안내와 증거표](docs/B4-1-verification.md)에 있다.
 
 **보너스:** 보너스 과제(`report.sh`, 날짜별 로그 보존 정책)는 수행하지 않았다.
 
 ## 주요 파일과 폴더
 
 - [`bin/monitor.sh`](bin/monitor.sh): 한 번 점검하고 로그를 남기는 실행 스크립트다.
+- [`config/logrotate.conf`](config/logrotate.conf): `monitor.log`를 10 MiB에서 회전하고 10개까지만 남기는 logrotate 설정이다.
 - [`attachments/`](attachments/): Linux에서 실행할 코디세이 제공 앱 ZIP이다.
 - [`docs/B4-1-verification.md`](docs/B4-1-verification.md): 실습 환경 설정과 확인 결과를 기록한 증거표다.
 - [`scripts/setup-lab.sh`](scripts/setup-lab.sh): Ubuntu 22.04 전용 실습 환경 프로비저닝 스크립트다.
@@ -66,7 +67,7 @@ bash --version
 
 1. **앱과 포트를 따로 확인한다.** 이름이 비슷한 다른 명령을 걸러내기 위해 앱의 실행 인자를 대조한다. 기본 TCP 포트 `15034`가 `LISTEN`(포트가 연결을 기다리는 상태)인지도 별도로 확인한다. 앱은 실행 중이어도 포트 준비가 안 됐을 수 있다. 그 PID(프로세스 번호)가 해당 포트를 열었는지까지 연결해 보지는 않는다.
 2. **방화벽 상태와 시스템 자원을 확인한다.** 비root 계정에서는 `sudo -n ufw status`로 UFW 상태를 읽으므로 `/etc/sudoers.d/agent-monitor`의 좁은 sudo 규칙(`agent-core` 그룹인 `agent-admin`·`agent-dev`에게 `/usr/sbin/ufw status`만 비밀번호 없이 허용)이 필요하다. 규칙이 없거나 상태를 읽을 수 없으면 활성으로 추정하지 않고 `firewall: ufw=unavailable ...` 경고를 남긴다. Linux CPU 카운터는 누적값이라 기본 1초 간격으로 두 번 읽고 차이로 그 구간의 사용률을 계산한다. 메모리와 루트 파일시스템 사용률도 읽는다. 로그에 앱 PID가 함께 찍히지만 CPU·메모리 수치는 앱 하나가 아닌 시스템 전체 기준이다.
-3. **표본 한 줄을 기록하고 종료한다.** 기본 로그는 `/var/log/agent-app/monitor.log`이다. 동시에 실행되더라도 기록과 회전이 겹치지 않게 잠금을 쓰고, 기본 10 MiB를 넘기기 전에 회전(현재 로그를 `monitor.log.1`로 밀어내고 새 파일로 시작)해 현재 로그와 이전 로그 최대 9개를 유지한다. 로그·잠금 파일은 `umask 007`(새 파일에서 다른 사용자 권한을 빼는 설정)로 만들어 0660(소유자·그룹만 읽기·쓰기)이 되므로, cron을 돌리는 `agent-admin`과 직접 실행하는 `agent-dev`가 같은 `agent-core` 그룹으로 함께 기록할 수 있다. 매분 반복은 `agent-admin`의 cron이 담당한다.
+3. **표본 한 줄을 기록하고 종료한다.** 기본 로그는 `/var/log/agent-app/monitor.log`이다. 동시에 실행되더라도 기록이 섞이지 않게 잠금 파일 `.monitor.lock`을 잡고 한 줄을 덧붙인다. 회전(현재 로그를 `monitor.log.1`로 밀어내고 새 파일로 시작)은 `monitor.sh`가 하지 않고 logrotate가 맡는다([로그 회전과 급증 대응](#로그-회전과-급증-대응)). 로그·잠금 파일은 `umask 007`(새 파일에서 다른 사용자 권한을 빼는 설정)로 만들어 0660(소유자·그룹만 읽기·쓰기)이 되므로, cron을 돌리는 `agent-admin`과 직접 실행하는 `agent-dev`가 같은 `agent-core` 그룹으로 함께 기록할 수 있다. 매분 반복은 `agent-admin`의 cron이 담당한다.
 
 ### 앱 이름을 찾은 뒤에도 확인이 필요한 이유
 
@@ -111,19 +112,42 @@ firewall: ufw active
 
 ## 로그 회전과 급증 대응
 
-**회전 방식 선택.** 원문은 "logrotate 사용 또는 스크립트 로직 구현" 중 하나를 자유롭게 고르게 한다. 이 저장소는 스크립트 방식을 골랐다. logrotate는 정해진 시각에 따로 돌기 때문에, 매분 기록하는 `monitor.sh`와 같은 순간에 파일을 옮기면 한 줄이 회전 전 파일과 후 파일 중 어디에 들어갈지 보장하기 어렵다. 스크립트 방식은 기록 직전에 같은 잠금(`flock`) 안에서 크기를 확인하고 회전하므로 둘이 겹치지 않는다. 기준은 `MONITOR_ROTATE_BYTES`(기본 10 MiB), 보존은 `monitor.log`와 `monitor.log.1`~`.9`의 최대 10개다. root 권한의 별도 설정 파일이 필요 없고, 단위 테스트로 회전 경계를 확인할 수 있다는 점도 고려했다.
+**회전 방식.** 원문은 "logrotate 사용 또는 스크립트 로직 구현" 중 하나를 고르게 한다. 이 저장소는 리눅스에서 로그 회전에 흔히 쓰는 logrotate를 쓴다. 설정은 [`config/logrotate.conf`](config/logrotate.conf)이고 `setup-lab.sh`가 `/etc/agent-app/logrotate.conf`(root 소유 0644)로 설치한다.
+
+```text
+/var/log/agent-app/monitor.log {
+    size 10M
+    rotate 9
+    missingok
+    notifempty
+    nocompress
+    create 0660 agent-admin agent-core
+}
+```
+
+- `size 10M`: 크기가 10 MiB(10,485,760바이트)에 이르면 회전한다. 날짜와 관계없이 크기만 본다.
+- `rotate 9`: 이전 로그는 `monitor.log.1`~`.9`만 남기고 그보다 오래된 것은 지운다. 현재 파일까지 최대 10개다.
+- `create 0660 agent-admin agent-core`: 새 `monitor.log`도 `agent-admin`과 `agent-dev`가 함께 쓸 수 있게 만든다.
+
+logrotate는 `agent-admin` cron이 `monitor.sh`와 함께 매분 돌린다.
+
+```text
+* * * * * flock /var/log/agent-app/.monitor.lock logrotate -s /var/log/agent-app/.logrotate.state /etc/agent-app/logrotate.conf >> /var/log/agent-app/cron-monitor.out 2>&1
+```
+
+`flock`으로 `monitor.sh`와 같은 잠금 파일을 잡으므로 한 줄을 쓰는 도중에 파일이 옮겨지지 않는다. 회전 검사가 1분마다라서 현재 파일은 10 MiB보다 그 1분 동안 쌓인 줄(보통 한 줄)만큼 더 커질 수 있다. 설정을 `/etc/logrotate.d`에 넣지 않은 이유는 시스템 logrotate가 하루 한 번, 이 잠금 없이 root로 돌기 때문이다. 하루 한 번으로는 10 MiB 기준을 제때 지키기도 어렵다. `.logrotate.state`는 logrotate가 마지막으로 처리한 시각을 적어 두는 상태 파일이다.
 
 **`>`와 `>>`.** `>`는 대상 파일의 기존 내용을 지우고 쓰고, `>>`는 마지막에 이어 쓴다. 누적 로그와 cron 출력(`>> /var/log/agent-app/cron-monitor.out`)에는 항상 `>>`를 쓴다.
 
 **로그가 갑자기 늘 때**
 
 1. **즉시 정리(단기).** `df -h`로 디스크가 얼마나 찼는지 본다(`monitor.sh`도 80%를 넘으면 경고한다). 남겨야 할 회전본은 다른 곳에 복사해 두고 오래된 것부터 지운다. 예: `rm /var/log/agent-app/monitor.log.9`. 앱 출력 `agent-app.out`은 다르다. 앱이 파일을 열어 둔 채 계속 쓰고 있어서 `rm`으로 지워도 앱이 멈출 때까지 공간이 돌아오지 않는다. 이 파일은 `: > /var/log/agent-app/agent-app.out`으로 내용만 비운다.
-2. **회전 조정(중기).** 같은 일이 되풀이되면 `MONITOR_ROTATE_BYTES`를 낮춘다. cron은 원문이 매분 실행을 요구하니 주기는 건드리지 않는다. 앱 출력 때문에 늘어난 거라면 그 로그를 따로 정리한다.
+2. **회전 조정(중기).** 같은 일이 되풀이되면 `config/logrotate.conf`의 `size`나 `rotate`를 줄이고 `setup-lab.sh`로 다시 설치한다. cron은 원문이 매분 실행을 요구하니 주기는 건드리지 않는다. 앱 출력 때문에 늘어난 거라면 그 로그를 따로 정리한다.
 3. **감시(지속).** `df -h`, 로그 파일 개수, 마지막 기록 시각을 주기적으로 확인하고, `monitor.sh`의 디스크 경고가 연속으로 나오는지 cron 출력에서 본다.
 
 ## 검증
 
-아래 명령은 가상 Linux 지표를 쓰는 관제 테스트 9건과 UFW 출력 예시·임시 로그 파일을 쓰는 [구성 테스트](tests/test_setup.py) 9건을 실행한다. 2026-12-15 `b4-lab`·`b4-lab-fresh`와 2026-12-16 `b4-lab-849779a`의 Ubuntu 실측은 [실습 안내와 증거표](docs/B4-1-verification.md)에 있다. 변경한 방화벽 판정과 로그 준비 절차는 `b4-lab-849779a`에서 확인했다.
+아래 명령은 가상 Linux 지표를 쓰는 관제 테스트 9건과 UFW 출력 예시·임시 로그 파일·logrotate 설정을 쓰는 [구성 테스트](tests/test_setup.py) 11건을 실행한다. 2026-12-15 `b4-lab`·`b4-lab-fresh`와 2026-12-16·17 `b4-lab-849779a`의 Ubuntu 실측은 [실습 안내와 증거표](docs/B4-1-verification.md)에 있다. 변경한 방화벽 판정과 로그 준비 절차는 `b4-lab-849779a`에서 확인했다.
 
 ```sh
 python3 -B -m unittest discover -s tests -q

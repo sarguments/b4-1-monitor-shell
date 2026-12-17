@@ -84,14 +84,18 @@ class Monitor(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("firewall: ufw active", out.stdout)
 
-    def test_rotation_keeps_at_most_ten_total_files(self):
+    def test_monitor_only_appends_and_leaves_rotation_to_logrotate(self):
         for i in range(1, 10):
             (self.log / f"monitor.log.{i}").write_text(f"old {i}\n")
-        (self.log / "monitor.log").write_text("x" * 120)
-        self.assertEqual(self.run_monitor(MONITOR_ROTATE_BYTES="128").returncode, 0)
-        self.assertEqual(len(list(self.log.glob("monitor.log*"))), 10)
-        self.assertEqual((self.log / "monitor.log.1").read_text(), "x" * 120)
-        self.assertEqual((self.log / "monitor.log.9").read_text(), "old 8\n")
+        (self.log / "monitor.log").write_text("x" * 120 + "\n")
+        self.assertEqual(self.run_monitor().returncode, 0)
+        lines = (self.log / "monitor.log").read_text().splitlines()
+        self.assertEqual(lines[0], "x" * 120)
+        self.assertRegex(lines[1], r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] PID:4242 ")
+        self.assertEqual(len(lines), 2)
+        for i in range(1, 10):
+            self.assertEqual((self.log / f"monitor.log.{i}").read_text(), f"old {i}\n")
+        self.assertFalse((self.log / "monitor.log.10").exists())
 
     def test_new_log_and_lock_are_group_writable(self):
         self.assertEqual(self.run_monitor().returncode, 0)

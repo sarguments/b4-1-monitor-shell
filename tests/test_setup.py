@@ -134,3 +134,28 @@ chmod() { [[ $2 == ./* && $2 != *..* ]] && /bin/chmod "$@"; }
         self.prepare(1)
         self.assertFalse(self.log.exists())
         self.assertFalse(self.lock.exists())
+
+
+class LogRotation(unittest.TestCase):
+    CONFIG = (ROOT / "config/logrotate.conf").read_text(encoding="utf-8")
+    MONITOR = (ROOT / "bin/monitor.sh").read_text(encoding="utf-8")
+
+    def test_config_keeps_ten_files_of_at_most_ten_megabytes(self):
+        body = re.search(r"(?ms)^/var/log/agent-app/monitor\.log \{\n(.*?)^\}$", self.CONFIG)
+        self.assertIsNotNone(body)
+        directives = {line.split()[0]: line.split()[1:] for line in body.group(1).splitlines() if line.strip()}
+        self.assertEqual(directives["size"], ["10M"])
+        # 현재 파일 1개와 이전 파일 9개
+        self.assertEqual(directives["rotate"], ["9"])
+        self.assertEqual(directives["create"], ["0660", "agent-admin", "agent-core"])
+        self.assertIn("nocompress", directives)
+
+    def test_cron_runs_logrotate_under_the_monitor_lock(self):
+        self.assertIn('lock="$log_dir/.monitor.lock"', self.MONITOR)
+        self.assertIn('LOCK_FILE="$AGENT_LOG_DIR/.monitor.lock"', SETUP)
+        self.assertIn("LOGROTATE_CONF=/etc/agent-app/logrotate.conf", SETUP)
+        self.assertIn("* * * * * flock $LOCK_FILE logrotate -s $LOGROTATE_STATE $LOGROTATE_CONF", SETUP)
+        self.assertNotIn("/etc/logrotate.d", SETUP.replace("# /etc/logrotate.d", ""))
+        # 설정이 cron보다 먼저 설치되어야 첫 실행부터 회전 규칙을 읽는다
+        self.assertLess(SETUP.index('install -m 0644 -o root -g root "$LOGROTATE_SOURCE"'),
+                        SETUP.index('crontab -u "$ADMIN_USER"'))
